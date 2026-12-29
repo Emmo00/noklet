@@ -75,7 +75,8 @@ impl NokletFactory {
             .get(&DataKey::AccountWasmHash)
             .ok_or(FactoryError::NotInitialized)?;
 
-        let deployed_addr = deployer.deploy_v2(wasm_hash, (owner,));
+        let deployed_addr =
+            deployer.deploy_contract(soroban_sdk::ContractExecutable::Wasm(wasm_hash), (owner,));
         env.storage()
             .persistent()
             .set(&DataKey::Deployed(salt), &true);

@@ -86,7 +86,7 @@ impl CustomAccountInterface for NokletAccount {
 #[cfg(test)]
 mod test {
     use super::*;
-    use soroban_sdk::{auth::Context, crypto::Hash, Env, Vec};
+    use soroban_sdk::{auth::Context, Env, Vec};
 
     /// Tests verify that an uninitialized call fails and that `__check_auth`
     /// rejects an invalid/tampered ML-DSA-65 signature (traps inside host verification).
@@ -107,7 +107,7 @@ mod test {
         let env = Env::default();
         let owner = BytesN::from_array(&env, &[1u8; ML_DSA_65_PUBKEY_LEN]);
         let contract_id = env.register(NokletAccount, (owner,));
-        let payload = Hash::from_bytes(BytesN::from_array(&env, &[2u8; 32]));
+        let payload = env.crypto().sha256(&Bytes::from_array(&env, &[2u8; 32]));
         let bad_sig = BytesN::from_array(&env, &[3u8; ML_DSA_65_SIG_LEN]);
         let contexts: Vec<Context> = Vec::new(&env);
 
@@ -122,7 +122,7 @@ mod test {
         let env = Env::default();
         let owner = BytesN::from_array(&env, &[4u8; ML_DSA_65_PUBKEY_LEN]);
         let contract_id = env.register(NokletAccount, (owner,));
-        let wrong_payload = Hash::from_bytes(BytesN::from_array(&env, &[9u8; 32]));
+        let wrong_payload = env.crypto().sha256(&Bytes::from_array(&env, &[9u8; 32]));
         let bad_sig = BytesN::from_array(&env, &[5u8; ML_DSA_65_SIG_LEN]);
         let contexts: Vec<Context> = Vec::new(&env);
 
