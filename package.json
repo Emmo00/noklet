@@ -1,0 +1,20 @@
+{
+  "name": "noklet",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Passkey-unlocked, quantum-resistant Stellar smart account wallet (Protocol 30 ML-DSA-65)",
+  "packageManager": "pnpm@10.33.2",
+  "scripts": {
+    "build": "pnpm --filter @noklet/sdk build && pnpm --filter @noklet/web build && pnpm --filter @noklet/demo-a build && pnpm --filter @noklet/demo-b build",
+    "build:sdk": "pnpm --filter @noklet/sdk build",
+    "build:web": "pnpm --filter @noklet/web build",
+    "build:demos": "pnpm --filter @noklet/demo-a build && pnpm --filter @noklet/demo-b build",
+    "dev:web": "pnpm --filter @noklet/web dev",
+    "dev:demo-a": "pnpm --filter @noklet/demo-a dev",
+    "dev:demo-b": "pnpm --filter @noklet/demo-b dev",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

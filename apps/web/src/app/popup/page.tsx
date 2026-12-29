@@ -1,0 +1,381 @@
+'use client';
+
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { BrandMark, LineIcon } from '@/components/BrandMark';
+import {
+  authenticatePasskeyAndDeriveKey,
+  bytesToHex,
+  computeFingerprint,
+  createPasskeyAndDeriveKey,
+  getSavedCredentialId,
+  signMlDsa65,
+} from '@/lib/passkey-prf';
+import { buildDemoAuthPayload, deriveDeterministicAddress, normalizePayloadHex } from '@/lib/stellar';
+
+interface IncomingRequest {
+  type: 'NOKLET_REQUEST';
+  requestId: string;
+  action: 'connect' | 'sign';
+  payload: {
+    appOrigin?: string;
+    xdr?: string | null;
+    payloadHex?: string | null;
+    summary?: {
+      title: string;
+      detail: string;
+      amount?: string;
+      asset?: string;
+      recipient?: string;
+    };
+  };
+}
+
+function PopupInner() {
+  const searchParams = useSearchParams();
+  const modeParam = searchParams.get('mode') === 'sign' ? 'sign' : 'connect';
+  const requestIdParam = searchParams.get('requestId') ?? '';
+
+  const [request, setRequest] = useState<IncomingRequest | null>(null);
+  const [openerOrigin, setOpenerOrigin] = useState<string>('');
+  const [hasSavedPasskey, setHasSavedPasskey] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const openerOriginRef = useRef<string>('');
+
+  useEffect(() => {
+    setHasSavedPasskey(Boolean(getSavedCredentialId()));
+
+    const handleMessage = (event: MessageEvent) => {
+      if (event.source !== window.opener) return;
+      const data = event.data as IncomingRequest | null;
+      if (!data || data.type !== 'NOKLET_REQUEST') return;
+      if (requestIdParam && data.requestId !== requestIdParam) return;
+
+      openerOriginRef.current = event.origin;
+      setOpenerOrigin(event.origin);
+      setRequest(data);
+    };
+
+    window.addEventListener('message', handleMessage);
+
+    if (window.opener) {
+      // Initial handshake carries no secrets; parent strictly checks event.origin === noklet origin.
+      window.opener.postMessage({ type: 'NOKLET_READY' }, '*');
+    }
+
+    return () => {
+      window.removeEventListener('message', handleMessage);
+    };
+  }, [requestIdParam]);
+
+  const sendResponse = (ok: boolean, data?: unknown, errorMessage?: string) => {
+    const reqId = request?.requestId ?? requestIdParam;
+    const targetOrigin = openerOriginRef.current || openerOrigin;
+    if (window.opener && targetOrigin) {
+      window.opener.postMessage(
+        {
+          type: 'NOKLET_RESPONSE',
+          requestId: reqId,
+          ok,
+          data,
+          error: errorMessage,
+        },
+        targetOrigin,
+      );
+    }
+    window.close();
+  };
+
+  const handleReject = () => {
+    sendResponse(false, undefined, 'User rejected the request in noklet.');
+  };
+
+  const handleConnect = async (useExisting: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = useExisting
+        ? await authenticatePasskeyAndDeriveKey()
+        : await createPasskeyAndDeriveKey('noklet user');
+      const { identity } = res;
+      try {
+        const derived = deriveDeterministicAddress(identity.publicKey);
+        let deployed = false;
+
+        // Attempt sponsored deployment if factory & relayer are configured.
+        if (!derived.isPreview) {
+          try {
+            const deployRes = await fetch('/api/relay', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'deploy',
+                publicKeyHex: identity.publicKeyHex,
+              }),
+            });
+            if (deployRes.ok) {
+              const deployJson = await deployRes.json();
+              deployed = Boolean(deployJson?.deployed);
+            }
+          } catch {
+            // Leave deployed=false; caller sees honest status.
+          }
+        }
+
+        sendResponse(true, {
+          address: derived.address,
+          publicKeyHex: identity.publicKeyHex,
+          fingerprint: identity.fingerprint,
+          deployed,
+          network: 'testnet',
+        });
+      } finally {
+        identity.wipe();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Passkey authentication failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleApproveSign = async () => {
+    if (!request) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await authenticatePasskeyAndDeriveKey();
+      const { identity } = res;
+      try {
+        const summary = request.payload.summary ?? {
+          title: 'Authorization request',
+          detail: 'Sign 32-byte payload with ML-DSA-65.',
+        };
+
+        const payloadBytes =
+          normalizePayloadHex(request.payload.payloadHex) ??
+          buildDemoAuthPayload({
+            origin: openerOrigin || request.payload.appOrigin || 'unknown',
+            title: summary.title,
+            amount: summary.amount,
+            asset: summary.asset,
+            recipient: summary.recipient,
+          });
+
+        const signature = signMlDsa65(payloadBytes, identity.secretKey);
+        const signatureFingerprint = await computeFingerprint(signature);
+        const payloadHex = bytesToHex(payloadBytes);
+
+        // If the calling app supplied an unsigned Soroban XDR, relay it to Testnet.
+        if (request.payload.xdr) {
+          const relayRes = await fetch('/api/relay', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'submit',
+              xdr: request.payload.xdr,
+              publicKeyHex: identity.publicKeyHex,
+              signatureHex: bytesToHex(signature),
+              payloadHex,
+            }),
+          });
+          const relayJson = await relayRes.json();
+          if (!relayRes.ok || !relayJson.ok) {
+            setError(relayJson.error || 'Relayer rejected the signed transaction.');
+            return;
+          }
+          sendResponse(true, {
+            txHash: relayJson.txHash,
+            ledger: relayJson.ledger,
+            status: relayJson.status || 'SUCCESS',
+            signatureLength: signature.byteLength,
+            signatureFingerprint,
+            payloadHex,
+            explorerUrl: relayJson.explorerUrl,
+          });
+          return;
+        }
+
+        // Direct authorization demo (no XDR supplied): clearly labeled local ML-DSA-65 signature.
+        sendResponse(true, {
+          txHash: `signed-local:${payloadHex.slice(0, 16)}`,
+          status: 'SIGNED_LOCAL_NO_XDR',
+          signatureLength: signature.byteLength,
+          signatureFingerprint,
+          payloadHex,
+        });
+      } finally {
+        identity.wipe();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Signing failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const activeMode = request?.action ?? modeParam;
+  const displayOrigin = openerOrigin || request?.payload?.appOrigin || 'Waiting for app origin…';
+
+  return (
+    <div className="min-h-screen bg-[var(--color-linen)] p-5 flex flex-col justify-between">
+      <div>
+        <div className="flex items-center justify-between pb-5 border-b border-black/[0.06]">
+          <div className="flex items-center gap-2 text-[var(--color-aubergine-ink)]">
+            <BrandMark size={16} />
+            <span className="text-[15px] font-medium tracking-[-0.02em]">noklet</span>
+          </div>
+          <span className="rounded-full bg-[var(--color-bone)] px-3 py-1 text-[11px] text-[var(--color-graphite)]">
+            Stellar Testnet
+          </span>
+        </div>
+
+        {/* Requesting origin banner */}
+        <div className="mt-5 duna-panel px-4 py-3 flex items-center gap-2.5 text-[13px]">
+          <LineIcon name="globe" size={16} />
+          <div className="min-w-0">
+            <p className="text-[11px] uppercase tracking-[0.05em] text-[var(--color-stone)]">
+              Requesting origin
+            </p>
+            <p className="font-mono text-[13px] text-[var(--color-aubergine-ink)] truncate">
+              {displayOrigin}
+            </p>
+          </div>
+        </div>
+
+        {activeMode === 'connect' ? (
+          <div className="mt-5 duna-card p-6">
+            <h1 className="duna-heading text-[26px] text-[var(--color-aubergine-ink)]">
+              Sign in with noklet
+            </h1>
+            <p className="mt-2 text-[14px] leading-[1.55] text-[var(--color-graphite)]">
+              This app will receive only your public <code className="font-mono text-[12px]">C…</code>{' '}
+              account address and ML-DSA-65 public key — never your passkey or secret key.
+            </p>
+
+            {error && (
+              <div className="mt-4 duna-panel border border-[var(--color-charcoal)]/20 px-4 py-3 text-[13px] text-[var(--color-aubergine-ink)]">
+                {error}
+              </div>
+            )}
+
+            <div className="mt-6 space-y-2.5">
+              {hasSavedPasskey ? (
+                <>
+                  <button
+                    onClick={() => handleConnect(true)}
+                    disabled={busy}
+                    className="duna-btn-primary w-full py-3"
+                  >
+                    {busy ? 'Waiting for passkey…' : 'Continue with passkey'}
+                  </button>
+                  <button
+                    onClick={() => handleConnect(false)}
+                    disabled={busy}
+                    className="duna-btn-ghost w-full py-2.5"
+                  >
+                    Create a new passkey wallet
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    onClick={() => handleConnect(false)}
+                    disabled={busy}
+                    className="duna-btn-primary w-full py-3"
+                  >
+                    {busy ? 'Creating passkey…' : 'Create passkey wallet'}
+                  </button>
+                  <button
+                    onClick={() => handleConnect(true)}
+                    disabled={busy}
+                    className="duna-btn-ghost w-full py-2.5"
+                  >
+                    Use an existing passkey
+                  </button>
+                </>
+              )}
+              <button onClick={handleReject} disabled={busy} className="w-full py-2 text-[13px] text-[var(--color-stone)] hover:text-[var(--color-aubergine-ink)]">
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-5 duna-card p-6">
+            <h1 className="duna-heading text-[24px] text-[var(--color-aubergine-ink)]">
+              {request?.payload.summary?.title || 'Confirm authorization'}
+            </h1>
+            <p className="mt-2 text-[14px] leading-[1.55] text-[var(--color-graphite)]">
+              {request?.payload.summary?.detail || 'Verify with your passkey to sign this 32-byte authorization payload using ML-DSA-65.'}
+            </p>
+
+            {(request?.payload.summary?.amount || request?.payload.summary?.recipient) && (
+              <dl className="mt-5 duna-panel p-4 space-y-2 text-[13px]">
+                {request.payload.summary.amount && (
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-[var(--color-stone)]">Amount</dt>
+                    <dd className="font-medium text-[var(--color-aubergine-ink)]">
+                      {request.payload.summary.amount} {request.payload.summary.asset ?? ''}
+                    </dd>
+                  </div>
+                )}
+                {request.payload.summary.recipient && (
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-[var(--color-stone)]">Recipient</dt>
+                    <dd className="font-mono text-[12px] text-[var(--color-aubergine-ink)] break-all text-right">
+                      {request.payload.summary.recipient}
+                    </dd>
+                  </div>
+                )}
+                <div className="flex justify-between gap-3 border-t border-black/[0.06] pt-2">
+                  <dt className="text-[var(--color-stone)]">Algorithm</dt>
+                  <dd className="font-mono text-[12px] text-[var(--color-aubergine-ink)]">
+                    ML-DSA-65 (3,309 B sig)
+                  </dd>
+                </div>
+              </dl>
+            )}
+
+            {error && (
+              <div className="mt-4 duna-panel border border-[var(--color-charcoal)]/20 px-4 py-3 text-[13px] text-[var(--color-aubergine-ink)]">
+                {error}
+              </div>
+            )}
+
+            <div className="mt-6 flex gap-2.5">
+              <button onClick={handleReject} disabled={busy} className="duna-btn-ghost flex-1 py-3">
+                Reject
+              </button>
+              <button
+                onClick={handleApproveSign}
+                disabled={busy || !request}
+                className="duna-btn-primary flex-1 py-3"
+              >
+                {busy ? 'Signing…' : 'Approve & sign'}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <p className="mt-6 text-center text-[11px] text-[var(--color-stone)]">
+        Passkey-unlocked, ML-DSA-65 transaction authorization · keys never leave noklet.me
+      </p>
+    </div>
+  );
+}
+
+export default function PopupPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-[var(--color-linen)] text-[14px] text-[var(--color-stone)]">
+          Loading noklet…
+        </div>
+      }
+    >
+      <PopupInner />
+    </Suspense>
+  );
+}
