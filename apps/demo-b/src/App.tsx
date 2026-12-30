@@ -131,37 +131,38 @@ export default function App() {
     setError(null);
     setVerifiedSession(null);
     try {
+      let challengeMeta = { issuedAt: '', expiresAt: '' };
       const domain = window.location.host;
-      const chRes = await fetch(`${NOKLET_POPUP_URL}/api/auth/challenge`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ domain }),
-      });
-      const chJson = await chRes.json();
-      if (!chRes.ok || !chJson.ok) {
-        throw new Error(chJson.error || 'Could not request sign-in challenge.');
-      }
 
-      try {
-        window.sessionStorage.setItem(
-          CHALLENGE_META_KEY,
-          JSON.stringify({ issuedAt: chJson.issuedAt, expiresAt: chJson.expiresAt }),
-        );
-      } catch {
-        // Ignore storage errors
-      }
+      // Pass a lazy async loader so @noklet/sdk opens the popup SYNCHRONOUSLY inside
+      // this click handler BEFORE the network fetch expires the browser user gesture.
+      const signed = await client.signChallenge(async () => {
+        const chRes = await fetch(`${NOKLET_POPUP_URL}/api/auth/challenge`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ domain }),
+        });
+        const chJson = await chRes.json();
+        if (!chRes.ok || !chJson.ok) {
+          throw new Error(chJson.error || 'Could not request sign-in challenge.');
+        }
 
-      const signed = await client.signChallenge({
-        domain: chJson.domain,
-        nonce: chJson.nonce,
-        message: chJson.message,
-        payloadHex: chJson.payloadHex,
+        challengeMeta = { issuedAt: chJson.issuedAt, expiresAt: chJson.expiresAt };
+        try {
+          window.sessionStorage.setItem(CHALLENGE_META_KEY, JSON.stringify(challengeMeta));
+        } catch {
+          // Ignore storage errors
+        }
+
+        return {
+          domain: chJson.domain,
+          nonce: chJson.nonce,
+          message: chJson.message,
+          payloadHex: chJson.payloadHex,
+        };
       });
 
-      await verifyChallengeOnBackend(signed, {
-        issuedAt: chJson.issuedAt,
-        expiresAt: chJson.expiresAt,
-      });
+      await verifyChallengeOnBackend(signed, challengeMeta);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign-in challenge failed.');
     } finally {

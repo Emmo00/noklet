@@ -123,6 +123,14 @@ stellar contract build archive --dry-run
 
 ---
 
+## Integrating `@noklet/sdk` (Popup Protocol)
+
+- **COOP Header:** Do **not** serve your app with `Cross-Origin-Opener-Policy: same-origin` — it cuts the `window.opener` link. Use `same-origin-allow-popups` (already configured in `apps/web/next.config.ts`).
+- **Popup Security:** `@noklet/sdk` and `noklet.me/popup` open the popup synchronously from the user's click (with an in-page **Continue** retry dialog if blocked, and redirect fallback only if `window.open` does not exist), wait for `NOKLET_LOADED`, validate **both** `event.origin` and `event.source` on every message (never `'*'`), reuse & focus an open popup (200 ms post-reply grace window), clean up all pending requests on `NOKLET_UNLOAD` / `popup.closed` polling / timeout, and encrypt every request and response after the handshake using **ECDH P-256 + AES-256-GCM** (pure Web Crypto, fresh 12-byte IV per message).
+- **Async Prep Before Signing:** Pass a lazy loader to `signChallenge(async () => ...)` or `signTransaction(async () => ...)` so any backend `fetch` runs *after* `window.open` instead of expiring the click gesture.
+
+---
+
 ## Security Limits (MVP)
 
 We claim **passkey-unlocked, quantum-resistant transaction authorization** — *not* a fully quantum-proof wallet.

@@ -12,49 +12,78 @@ import {
   hexToBytes,
   signMlDsa65,
 } from '@/lib/passkey-prf';
+import {
+  decryptJson,
+  deriveSharedAesKey,
+  encryptJson,
+  exportPublicKeyHex,
+  generateEcdhKeyPair,
+  importPublicKeyHex,
+  type EncryptedPayload,
+} from '@/lib/popup-cipher';
 import { buildDemoAuthPayload, deriveDeterministicAddress, normalizePayloadHex } from '@/lib/stellar';
 
-interface IncomingRequest {
-  type: 'NOKLET_REQUEST';
-  requestId: string;
-  action: 'connect' | 'sign' | 'challenge';
-  payload: {
-    appOrigin?: string;
-    xdr?: string | null;
-    payloadHex?: string | null;
-    domain?: string;
-    nonce?: string;
-    message?: string;
-    transfer?: {
-      from: string;
-      to: string;
-      amount: string;
-      asset: 'XLM' | 'USDC' | 'EURC';
-    } | null;
-    summary?: {
-      title: string;
-      detail: string;
-      amount?: string;
-      asset?: string;
-      recipient?: string;
-    };
+type PopupAction = 'connect' | 'sign' | 'challenge';
+
+interface RequestPayload {
+  appOrigin?: string;
+  xdr?: string | null;
+  payloadHex?: string | null;
+  domain?: string;
+  nonce?: string;
+  message?: string;
+  transfer?: {
+    from: string;
+    to: string;
+    amount: string;
+    asset: 'XLM' | 'USDC' | 'EURC';
+  } | null;
+  summary?: {
+    title: string;
+    detail: string;
+    amount?: string;
+    asset?: string;
+    recipient?: string;
   };
 }
 
-function isSafeReturnUrl(value: string): boolean {
+interface ActiveRequest {
+  requestId: string;
+  action: PopupAction;
+  payload: RequestPayload;
+}
+
+interface HandshakeMessage {
+  type: 'NOKLET_HANDSHAKE';
+  id: string;
+  senderPubHex: string;
+}
+
+interface EncryptedRequestMessage {
+  type: 'NOKLET_REQUEST';
+  id: string;
+  encrypted: EncryptedPayload;
+}
+
+function normalizeAllowedOrigin(value: string): string | null {
+  if (!value) return null;
   try {
     const parsed = new URL(value);
-    if (parsed.protocol === 'https:') return true;
+    if (parsed.protocol === 'https:') return parsed.origin;
     if (
       parsed.protocol === 'http:' &&
       (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
     ) {
-      return true;
+      return parsed.origin;
     }
-    return false;
+    return null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+function isSafeReturnUrl(value: string): boolean {
+  return normalizeAllowedOrigin(value) !== null;
 }
 
 function encodeRedirectPayload(obj: unknown): string {
@@ -80,53 +109,165 @@ function decodeRedirectPayload<T>(b64u: string): T | null {
   }
 }
 
+const AUTO_CLOSE_DELAY_MS = 200;
+
 function PopupInner() {
   const searchParams = useSearchParams();
+  const originParam = searchParams.get('origin') ?? '';
   const rawMode = searchParams.get('mode');
-  const modeParam: 'connect' | 'sign' | 'challenge' =
+  const modeParam: PopupAction =
     rawMode === 'sign' ? 'sign' : rawMode === 'challenge' ? 'challenge' : 'connect';
   const requestIdParam = searchParams.get('requestId') ?? '';
   const returnUrlParam = searchParams.get('returnUrl') ?? '';
   const reqParam = searchParams.get('req') ?? '';
 
-  const [request, setRequest] = useState<IncomingRequest | null>(null);
+  const [request, setRequest] = useState<ActiveRequest | null>(null);
+  const [queue, setQueue] = useState<ActiveRequest[]>([]);
   const [openerOrigin, setOpenerOrigin] = useState<string>('');
   const [hasSavedPasskey, setHasSavedPasskey] = useState(false);
+  const [encryptedReady, setEncryptedReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const openerOriginRef = useRef<string>('');
+
+  const expectedOpenerOriginRef = useRef<string>('');
   const returnUrlRef = useRef<string>('');
+  const sharedKeyRef = useRef<CryptoKey | null>(null);
+  const autoCloseTimerRef = useRef<number | null>(null);
+  const unloadSentRef = useRef(false);
+
+  const cancelAutoClose = () => {
+    if (autoCloseTimerRef.current !== null) {
+      window.clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
     setHasSavedPasskey(Boolean(getSavedCredentialId()));
 
-    const handleMessage = (event: MessageEvent) => {
-      if (event.source !== window.opener) return;
-      const data = event.data as IncomingRequest | null;
-      if (!data || data.type !== 'NOKLET_REQUEST') return;
-      if (requestIdParam && data.requestId !== requestIdParam) return;
+    const validatedOrigin =
+      normalizeAllowedOrigin(originParam) ??
+      (returnUrlParam ? normalizeAllowedOrigin(returnUrlParam) : null);
 
-      openerOriginRef.current = event.origin;
-      setOpenerOrigin(event.origin);
-      setRequest(data);
-    };
-
-    window.addEventListener('message', handleMessage);
-
+    // Popup mode: requires a valid opener and exact expected origin (never '*').
     if (window.opener) {
-      // Initial handshake carries no secrets; parent strictly checks event.origin === noklet origin.
-      window.opener.postMessage({ type: 'NOKLET_READY' }, '*');
-    } else if (returnUrlParam && isSafeReturnUrl(returnUrlParam)) {
+      if (!validatedOrigin) {
+        setError('Missing or invalid `origin` query parameter. Cannot establish a secure popup channel.');
+        return;
+      }
+
+      expectedOpenerOriginRef.current = validatedOrigin;
+      setOpenerOrigin(validatedOrigin);
+
+      const postUnload = () => {
+        if (unloadSentRef.current) return;
+        unloadSentRef.current = true;
+        try {
+          if (window.opener && expectedOpenerOriginRef.current) {
+            window.opener.postMessage({ type: 'NOKLET_UNLOAD' }, expectedOpenerOriginRef.current);
+          }
+        } catch {
+          // Ignore errors during window teardown
+        }
+      };
+
+      const handleMessage = (event: MessageEvent) => {
+        // Strict validation on BOTH window source and exact expected origin.
+        if (event.source !== window.opener) return;
+        if (event.origin !== expectedOpenerOriginRef.current) return;
+
+        const data = event.data as HandshakeMessage | EncryptedRequestMessage | null;
+        if (!data || typeof data !== 'object' || !('type' in data)) return;
+
+        if (data.type === 'NOKLET_HANDSHAKE' && data.id && data.senderPubHex) {
+          cancelAutoClose();
+          (async () => {
+            try {
+              const peerKey = await importPublicKeyHex(data.senderPubHex);
+              const ownKeyPair = await generateEcdhKeyPair();
+              const ownPubHex = await exportPublicKeyHex(ownKeyPair.publicKey);
+              sharedKeyRef.current = await deriveSharedAesKey(ownKeyPair.privateKey, peerKey);
+              setEncryptedReady(true);
+
+              window.opener.postMessage(
+                {
+                  type: 'NOKLET_HANDSHAKE_ACK',
+                  requestId: data.id,
+                  senderPubHex: ownPubHex,
+                },
+                expectedOpenerOriginRef.current,
+              );
+            } catch (err) {
+              setError(
+                err instanceof Error ? err.message : 'Failed to establish encrypted popup channel.',
+              );
+            }
+          })();
+          return;
+        }
+
+        if (data.type === 'NOKLET_REQUEST' && data.id && data.encrypted) {
+          const aesKey = sharedKeyRef.current;
+          if (!aesKey) {
+            setError('Received request before encrypted handshake completed.');
+            return;
+          }
+
+          cancelAutoClose();
+          decryptJson<{ action: PopupAction; payload: RequestPayload }>(aesKey, data.encrypted)
+            .then((decrypted) => {
+              if (
+                decrypted.action !== 'connect' &&
+                decrypted.action !== 'sign' &&
+                decrypted.action !== 'challenge'
+              ) {
+                return;
+              }
+              const nextReq: ActiveRequest = {
+                requestId: data.id,
+                action: decrypted.action,
+                payload: decrypted.payload ?? {},
+              };
+              setError(null);
+              setRequest((current) => {
+                if (!current) return nextReq;
+                setQueue((prev) => [...prev, nextReq]);
+                return current;
+              });
+            })
+            .catch(() => {
+              setError('Could not decrypt incoming request.');
+            });
+        }
+      };
+
+      window.addEventListener('message', handleMessage);
+      window.addEventListener('pagehide', postUnload);
+      window.addEventListener('beforeunload', postUnload);
+
+      // Signal loaded strictly to the exact expected origin — NEVER '*'.
+      window.opener.postMessage({ type: 'NOKLET_LOADED' }, validatedOrigin);
+
+      return () => {
+        cancelAutoClose();
+        window.removeEventListener('message', handleMessage);
+        window.removeEventListener('pagehide', postUnload);
+        window.removeEventListener('beforeunload', postUnload);
+      };
+    }
+
+    // Same-tab redirect fallback mode (when window.open is completely unavailable).
+    if (returnUrlParam && isSafeReturnUrl(returnUrlParam)) {
       returnUrlRef.current = returnUrlParam;
       const returnOrigin = new URL(returnUrlParam).origin;
-      openerOriginRef.current = returnOrigin;
+      expectedOpenerOriginRef.current = returnOrigin;
       setOpenerOrigin(returnOrigin);
 
       if (reqParam) {
         const decoded = decodeRedirectPayload<{
           requestId?: string;
-          action?: 'connect' | 'sign' | 'challenge';
-          payload?: IncomingRequest['payload'];
+          action?: PopupAction;
+          payload?: RequestPayload;
         }>(reqParam);
         if (
           decoded &&
@@ -135,7 +276,6 @@ function PopupInner() {
             decoded.action === 'challenge')
         ) {
           setRequest({
-            type: 'NOKLET_REQUEST',
             requestId: decoded.requestId ?? requestIdParam,
             action: decoded.action,
             payload: decoded.payload ?? { appOrigin: returnOrigin },
@@ -143,32 +283,55 @@ function PopupInner() {
         }
       }
     }
+  }, [originParam, requestIdParam, returnUrlParam, reqParam]);
 
-    return () => {
-      window.removeEventListener('message', handleMessage);
-    };
-  }, [requestIdParam, returnUrlParam, reqParam]);
+  const advanceQueueOrScheduleClose = () => {
+    setQueue((prev) => {
+      if (prev.length > 0) {
+        const [next, ...rest] = prev;
+        setRequest(next);
+        setError(null);
+        return rest;
+      }
+      setRequest(null);
+      cancelAutoClose();
+      autoCloseTimerRef.current = window.setTimeout(() => {
+        window.close();
+      }, AUTO_CLOSE_DELAY_MS);
+      return prev;
+    });
+  };
 
-  const sendResponse = (ok: boolean, data?: unknown, errorMessage?: string) => {
-    const reqId = request?.requestId ?? requestIdParam;
-    const action = request?.action ?? modeParam;
-    const targetOrigin = openerOriginRef.current || openerOrigin;
+  const sendResponse = async (ok: boolean, data?: unknown, errorMessage?: string) => {
+    const active = request;
+    const reqId = active?.requestId ?? requestIdParam;
+    const action = active?.action ?? modeParam;
+    const targetOrigin = expectedOpenerOriginRef.current;
+
     if (window.opener && targetOrigin) {
-      window.opener.postMessage(
-        {
-          type: 'NOKLET_RESPONSE',
-          requestId: reqId,
+      const aesKey = sharedKeyRef.current;
+      if (aesKey && reqId) {
+        const encrypted = await encryptJson(aesKey, {
           ok,
           data,
           error: errorMessage,
-        },
-        targetOrigin,
-      );
-      window.close();
+        });
+        window.opener.postMessage(
+          {
+            type: 'NOKLET_RESPONSE',
+            requestId: reqId,
+            encrypted,
+          },
+          targetOrigin,
+        );
+      }
+      advanceQueueOrScheduleClose();
       return;
     }
 
-    const redirectBase = returnUrlRef.current || (returnUrlParam && isSafeReturnUrl(returnUrlParam) ? returnUrlParam : '');
+    const redirectBase =
+      returnUrlRef.current ||
+      (returnUrlParam && isSafeReturnUrl(returnUrlParam) ? returnUrlParam : '');
     if (redirectBase) {
       const cleanBase = redirectBase.split('#')[0];
       const encoded = encodeRedirectPayload({
@@ -185,7 +348,7 @@ function PopupInner() {
   };
 
   const handleReject = () => {
-    sendResponse(false, undefined, 'User rejected the request in noklet.');
+    void sendResponse(false, undefined, 'User rejected the request in noklet.');
   };
 
   const handleConnect = async (useExisting: boolean) => {
@@ -200,7 +363,6 @@ function PopupInner() {
         const derived = deriveDeterministicAddress(identity.publicKey);
         let deployed = false;
 
-        // Attempt sponsored deployment if factory & relayer are configured.
         if (!derived.isPreview) {
           try {
             const deployRes = await fetch('/api/relay', {
@@ -216,11 +378,11 @@ function PopupInner() {
               deployed = Boolean(deployJson?.deployed);
             }
           } catch {
-            // Leave deployed=false; caller sees honest status.
+            // Leave deployed=false; caller receives honest status.
           }
         }
 
-        sendResponse(true, {
+        await sendResponse(true, {
           address: derived.address,
           publicKeyHex: identity.publicKeyHex,
           fingerprint: identity.fingerprint,
@@ -250,7 +412,6 @@ function PopupInner() {
           detail: 'Sign 32-byte payload with ML-DSA-65.',
         };
 
-        // Real Soroban SAC transfer intent: prepare -> ML-DSA-65 sign exact 32-byte auth hash -> relay submit.
         if (request.payload.transfer) {
           const prepRes = await fetch('/api/relay', {
             method: 'POST',
@@ -286,7 +447,7 @@ function PopupInner() {
             return;
           }
 
-          sendResponse(true, {
+          await sendResponse(true, {
             txHash: relayJson.txHash,
             ledger: relayJson.ledger,
             status: relayJson.status || 'SUCCESS',
@@ -312,7 +473,6 @@ function PopupInner() {
         const signatureFingerprint = await computeFingerprint(signature);
         const payloadHex = bytesToHex(payloadBytes);
 
-        // If the calling app supplied an unsigned Soroban XDR, relay it to Testnet.
         if (request.payload.xdr) {
           const relayRes = await fetch('/api/relay', {
             method: 'POST',
@@ -330,7 +490,7 @@ function PopupInner() {
             setError(relayJson.error || 'Relayer rejected the signed transaction.');
             return;
           }
-          sendResponse(true, {
+          await sendResponse(true, {
             txHash: relayJson.txHash,
             ledger: relayJson.ledger,
             status: relayJson.status || 'SUCCESS',
@@ -342,8 +502,7 @@ function PopupInner() {
           return;
         }
 
-        // Direct authorization demo (no XDR supplied): clearly labeled local ML-DSA-65 signature.
-        sendResponse(true, {
+        await sendResponse(true, {
           txHash: `signed-local:${payloadHex.slice(0, 16)}`,
           status: 'SIGNED_LOCAL_NO_XDR',
           signatureLength: signature.byteLength,
@@ -376,7 +535,7 @@ function PopupInner() {
       try {
         const derived = deriveDeterministicAddress(identity.publicKey);
         const signature = signMlDsa65(payloadBytes, identity.secretKey);
-        sendResponse(true, {
+        await sendResponse(true, {
           address: derived.address,
           publicKeyHex: identity.publicKeyHex,
           fingerprint: identity.fingerprint,
@@ -407,9 +566,16 @@ function PopupInner() {
             <BrandMark size={16} />
             <span className="text-[15px] font-medium tracking-[-0.02em]">noklet</span>
           </div>
-          <span className="rounded-full bg-[var(--color-bone)] px-3 py-1 text-[11px] text-[var(--color-graphite)]">
-            Stellar Testnet
-          </span>
+          <div className="flex items-center gap-2">
+            {encryptedReady && (
+              <span className="rounded-full bg-[var(--color-espresso)] px-2.5 py-1 text-[10px] text-white">
+                E2E encrypted
+              </span>
+            )}
+            <span className="rounded-full bg-[var(--color-bone)] px-3 py-1 text-[11px] text-[var(--color-graphite)]">
+              Stellar Testnet
+            </span>
+          </div>
         </div>
 
         {/* Requesting origin banner */}
@@ -425,7 +591,18 @@ function PopupInner() {
           </div>
         </div>
 
-        {activeMode === 'connect' ? (
+        {!request ? (
+          <div className="mt-5 duna-card p-6 text-center">
+            <p className="text-[14px] text-[var(--color-graphite)]">
+              {error ? error : 'Preparing encrypted request…'}
+            </p>
+            {error && (
+              <button onClick={() => window.close()} className="mt-4 duna-btn-ghost">
+                Close
+              </button>
+            )}
+          </div>
+        ) : activeMode === 'connect' ? (
           <div className="mt-5 duna-card p-6">
             <h1 className="duna-heading text-[26px] text-[var(--color-aubergine-ink)]">
               Sign in with noklet
@@ -477,7 +654,11 @@ function PopupInner() {
                   </button>
                 </>
               )}
-              <button onClick={handleReject} disabled={busy} className="w-full py-2 text-[13px] text-[var(--color-stone)] hover:text-[var(--color-aubergine-ink)]">
+              <button
+                onClick={handleReject}
+                disabled={busy}
+                className="w-full py-2 text-[13px] text-[var(--color-stone)] hover:text-[var(--color-aubergine-ink)]"
+              >
                 Cancel
               </button>
             </div>
@@ -494,7 +675,7 @@ function PopupInner() {
             </p>
 
             <pre className="mt-4 duna-panel p-4 font-mono text-[11.5px] leading-[1.55] text-[var(--color-aubergine-ink)] whitespace-pre-wrap break-all">
-              {request?.payload.message || 'Waiting for challenge message…'}
+              {request.payload.message || 'Waiting for challenge message…'}
             </pre>
 
             {error && (
@@ -509,7 +690,7 @@ function PopupInner() {
               </button>
               <button
                 onClick={handleApproveChallenge}
-                disabled={busy || !request}
+                disabled={busy}
                 className="duna-btn-primary flex-1 py-3"
               >
                 {busy ? 'Signing…' : 'Sign challenge'}
@@ -519,13 +700,14 @@ function PopupInner() {
         ) : (
           <div className="mt-5 duna-card p-6">
             <h1 className="duna-heading text-[24px] text-[var(--color-aubergine-ink)]">
-              {request?.payload.summary?.title || 'Confirm authorization'}
+              {request.payload.summary?.title || 'Confirm authorization'}
             </h1>
             <p className="mt-2 text-[14px] leading-[1.55] text-[var(--color-graphite)]">
-              {request?.payload.summary?.detail || 'Verify with your passkey to sign this 32-byte authorization payload using ML-DSA-65.'}
+              {request.payload.summary?.detail ||
+                'Verify with your passkey to sign this 32-byte authorization payload using ML-DSA-65.'}
             </p>
 
-            {(request?.payload.summary?.amount || request?.payload.summary?.recipient) && (
+            {(request.payload.summary?.amount || request.payload.summary?.recipient) && (
               <dl className="mt-5 duna-panel p-4 space-y-2 text-[13px]">
                 {request.payload.summary.amount && (
                   <div className="flex justify-between gap-3">
@@ -564,13 +746,19 @@ function PopupInner() {
               </button>
               <button
                 onClick={handleApproveSign}
-                disabled={busy || !request}
+                disabled={busy}
                 className="duna-btn-primary flex-1 py-3"
               >
                 {busy ? 'Signing…' : 'Approve & sign'}
               </button>
             </div>
           </div>
+        )}
+
+        {queue.length > 0 && (
+          <p className="mt-3 text-center text-[12px] text-[var(--color-stone)]">
+            {queue.length} more request{queue.length === 1 ? '' : 's'} queued
+          </p>
         )}
       </div>
 
