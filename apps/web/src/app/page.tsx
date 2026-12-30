@@ -55,10 +55,13 @@ export default function HomePage() {
   const [activity, setActivity] = useState<WalletActivityItem[]>([]);
   const [relayStatus, setRelayStatus] = useState<RelayStatus | null>(null);
 
-  const [sendAsset, setSendAsset] = useState<'USDC' | 'XLM'>('USDC');
+  const [sendAsset, setSendAsset] = useState<'USDC' | 'XLM'>('XLM');
   const [sendRecipient, setSendRecipient] = useState('');
   const [sendAmount, setSendAmount] = useState('');
   const [sendNotice, setSendNotice] = useState<string | null>(null);
+  const [sendTxUrl, setSendTxUrl] = useState<string | null>(null);
+  const [sendTxHash, setSendTxHash] = useState<string | null>(null);
+  const [funding, setFunding] = useState(false);
 
   useEffect(() => {
     setHasSavedPasskey(Boolean(getSavedCredentialId()));
@@ -185,9 +188,39 @@ export default function HomePage() {
     handleSignOut();
   };
 
+  const handleFundAccount = async () => {
+    if (!wallet || !wallet.deployed) return;
+    setFunding(true);
+    setError(null);
+    setSendNotice(null);
+    try {
+      const res = await fetch('/api/relay', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'fund', to: wallet.address, amount: '10' }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setError(json.error || 'Failed to fund Testnet XLM.');
+        return;
+      }
+      setSendNotice(`Funded 10 Testnet XLM to ${shorten(wallet.address)}.`);
+      setSendTxHash(json.txHash ?? null);
+      setSendTxUrl(json.explorerUrl ?? null);
+      await refreshChainData(wallet.address);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Funding request failed.');
+    } finally {
+      setFunding(false);
+    }
+  };
+
   const handleSendSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSendNotice(null);
+    setSendTxUrl(null);
+    setSendTxHash(null);
+    setError(null);
     if (!wallet) return;
     if (!sendRecipient.trim() || !sendAmount.trim()) {
       setSendNotice('Enter both a recipient address and an amount.');
@@ -195,13 +228,74 @@ export default function HomePage() {
     }
     if (!isFactoryConfigured()) {
       setSendNotice(
-        'Testnet factory contract is not deployed yet. Deploy contracts with contracts/scripts/deploy-testnet.* and set NEXT_PUBLIC_FACTORY_CONTRACT_ID + RELAYER_SECRET_KEY in apps/web/.env.local to broadcast sponsored transfers.',
+        'Testnet factory contract is not deployed yet. Set NEXT_PUBLIC_FACTORY_CONTRACT_ID and RELAYER_SECRET_KEY in apps/web/.env.local to broadcast sponsored transfers.',
       );
       return;
     }
-    setSendNotice(
-      `Ready to authorize ${sendAmount} ${sendAsset} to ${shorten(sendRecipient)}. Wire SAC transfer XDR builder after Testnet contract verification.`,
-    );
+    if (!wallet.deployed) {
+      setSendNotice('Deploy your smart account first (click "Deploy account (sponsored)" above).');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      setSendNotice('Preparing Soroban SAC transfer & computing 32-byte auth payload…');
+      const prepRes = await fetch('/api/relay', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'prepare',
+          from: wallet.address,
+          to: sendRecipient.trim(),
+          amount: sendAmount.trim(),
+          asset: sendAsset,
+        }),
+      });
+      const prepJson = await prepRes.json();
+      if (!prepRes.ok || !prepJson.ok) {
+        setSendNotice(prepJson.error || 'Could not prepare transfer.');
+        return;
+      }
+
+      setSendNotice('Unlock with your passkey to sign with ML-DSA-65…');
+      const { identity } = await authenticatePasskeyAndDeriveKey();
+      let signatureHex = '';
+      try {
+        const { hexToBytes, signMlDsa65, bytesToHex } = await import('@/lib/passkey-prf');
+        const payloadBytes = hexToBytes(prepJson.payloadHex);
+        const sig = signMlDsa65(payloadBytes, identity.secretKey);
+        signatureHex = bytesToHex(sig);
+      } finally {
+        identity.wipe();
+      }
+
+      setSendNotice('Verifying ML-DSA-65 signature on Testnet and sponsoring fees…');
+      const submitRes = await fetch('/api/relay', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'submit',
+          xdr: prepJson.preparedXdr,
+          signatureHex,
+          authIndex: prepJson.authIndex,
+        }),
+      });
+      const submitJson = await submitRes.json();
+      if (!submitRes.ok || !submitJson.ok) {
+        setSendNotice(submitJson.error || 'Transaction failed on-chain verification.');
+        return;
+      }
+
+      setSendNotice(`Sent ${sendAmount.trim()} ${sendAsset} — verified natively via ml_dsa_65_verify.`);
+      setSendTxHash(submitJson.txHash ?? null);
+      setSendTxUrl(submitJson.explorerUrl ?? null);
+      setSendAmount('');
+      await refreshChainData(wallet.address);
+    } catch (err) {
+      setSendNotice(err instanceof Error ? err.message : 'Transfer failed.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -341,6 +435,11 @@ export default function HomePage() {
                     Deploy account (sponsored)
                   </button>
                 )}
+                {wallet.deployed && !wallet.isPreview && (
+                  <button onClick={handleFundAccount} disabled={funding || busy} className="duna-btn-ghost">
+                    {funding ? 'Funding…' : 'Fund 10 Testnet XLM'}
+                  </button>
+                )}
                 {!wallet.isPreview && (
                   <a
                     href={explorerContractUrl(wallet.address)}
@@ -452,14 +551,25 @@ export default function HomePage() {
                     />
                   </div>
 
-                  <button type="submit" className="duna-btn-primary w-full justify-center py-3">
-                    Review &amp; sign with passkey
+                  <button type="submit" disabled={busy} className="duna-btn-primary w-full justify-center py-3">
+                    {busy ? 'Authorizing…' : 'Review & sign with passkey'}
                   </button>
 
                   {sendNotice && (
-                    <p className="duna-panel px-4 py-3 text-[13px] text-[var(--color-graphite)]">
-                      {sendNotice}
-                    </p>
+                    <div className="duna-panel px-4 py-3 text-[13px] text-[var(--color-graphite)] space-y-1.5">
+                      <p>{sendNotice}</p>
+                      {sendTxUrl && sendTxHash && (
+                        <a
+                          href={sendTxUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 font-mono text-[12px] text-[var(--color-aubergine-ink)] underline underline-offset-4"
+                        >
+                          <span>{shorten(sendTxHash, 10, 6)}</span>
+                          <LineIcon name="arrow-up-right" size={12} />
+                        </a>
+                      )}
+                    </div>
                   )}
                 </div>
               </form>

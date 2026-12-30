@@ -9,6 +9,7 @@ import {
   computeFingerprint,
   createPasskeyAndDeriveKey,
   getSavedCredentialId,
+  hexToBytes,
   signMlDsa65,
 } from '@/lib/passkey-prf';
 import { buildDemoAuthPayload, deriveDeterministicAddress, normalizePayloadHex } from '@/lib/stellar';
@@ -21,6 +22,12 @@ interface IncomingRequest {
     appOrigin?: string;
     xdr?: string | null;
     payloadHex?: string | null;
+    transfer?: {
+      from: string;
+      to: string;
+      amount: string;
+      asset: 'XLM' | 'USDC';
+    } | null;
     summary?: {
       title: string;
       detail: string;
@@ -152,6 +159,54 @@ function PopupInner() {
           title: 'Authorization request',
           detail: 'Sign 32-byte payload with ML-DSA-65.',
         };
+
+        // Real Soroban SAC transfer intent: prepare -> ML-DSA-65 sign exact 32-byte auth hash -> relay submit.
+        if (request.payload.transfer) {
+          const prepRes = await fetch('/api/relay', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'prepare',
+              ...request.payload.transfer,
+            }),
+          });
+          const prepJson = await prepRes.json();
+          if (!prepRes.ok || !prepJson.ok) {
+            setError(prepJson.error || 'Could not prepare Soroban transfer.');
+            return;
+          }
+
+          const authPayloadBytes = hexToBytes(prepJson.payloadHex);
+          const authSignature = signMlDsa65(authPayloadBytes, identity.secretKey);
+          const authSigFingerprint = await computeFingerprint(authSignature);
+
+          const relayRes = await fetch('/api/relay', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'submit',
+              xdr: prepJson.preparedXdr,
+              signatureHex: bytesToHex(authSignature),
+              authIndex: prepJson.authIndex,
+            }),
+          });
+          const relayJson = await relayRes.json();
+          if (!relayRes.ok || !relayJson.ok) {
+            setError(relayJson.error || 'On-chain verification or relay submission failed.');
+            return;
+          }
+
+          sendResponse(true, {
+            txHash: relayJson.txHash,
+            ledger: relayJson.ledger,
+            status: relayJson.status || 'SUCCESS',
+            signatureLength: authSignature.byteLength,
+            signatureFingerprint: authSigFingerprint,
+            payloadHex: prepJson.payloadHex,
+            explorerUrl: relayJson.explorerUrl,
+          });
+          return;
+        }
 
         const payloadBytes =
           normalizePayloadHex(request.payload.payloadHex) ??

@@ -1,10 +1,17 @@
+import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import {
+  Account,
+  Address,
+  Asset,
   BASE_FEE,
   Contract,
   Keypair,
   Networks,
+  Operation,
+  Transaction,
   TransactionBuilder,
+  hash,
   nativeToScVal,
   rpc,
   scValToNative,
@@ -16,21 +23,44 @@ const FACTORY_CONTRACT_ID = process.env.NEXT_PUBLIC_FACTORY_CONTRACT_ID || '';
 const RELAYER_SECRET_KEY = process.env.RELAYER_SECRET_KEY || '';
 const OZ_RELAYER_URL = process.env.OZ_RELAYER_URL || '';
 const OZ_RELAYER_API_KEY = process.env.OZ_RELAYER_API_KEY || '';
+const TESTNET_USDC_ISSUER =
+  process.env.NEXT_PUBLIC_USDC_ISSUER ||
+  'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+
+const STROOPS_PER_UNIT = BigInt(10_000_000);
+const DEFAULT_FUND_XLM = '10';
+
+type SupportedAsset = 'XLM' | 'USDC';
 
 interface DeployBody {
   action: 'deploy';
   publicKeyHex: string;
 }
 
+interface FundBody {
+  action: 'fund';
+  to: string;
+  amount?: string;
+}
+
+interface PrepareBody {
+  action: 'prepare';
+  from: string;
+  to: string;
+  amount: string;
+  asset?: SupportedAsset;
+}
+
 interface SubmitBody {
   action: 'submit';
   xdr?: string;
-  publicKeyHex?: string;
   signatureHex?: string;
+  authIndex?: number;
+  publicKeyHex?: string;
   payloadHex?: string;
 }
 
-type RelayBody = DeployBody | SubmitBody;
+type RelayBody = DeployBody | FundBody | PrepareBody | SubmitBody;
 
 function hexToBuffer(hex: string): Buffer {
   const clean = hex.trim().replace(/^0x/i, '');
@@ -38,6 +68,50 @@ function hexToBuffer(hex: string): Buffer {
     throw new Error('Invalid hex payload.');
   }
   return Buffer.from(clean, 'hex');
+}
+
+function decimalToStroops(amount: string): bigint {
+  const trimmed = amount.trim();
+  if (!/^\d+(\.\d{1,7})?$/.test(trimmed)) {
+    throw new Error(`Invalid amount "${amount}". Use a positive decimal with up to 7 decimals.`);
+  }
+  const [whole, frac = ''] = trimmed.split('.');
+  const fracPadded = frac.padEnd(7, '0');
+  const total = BigInt(whole) * STROOPS_PER_UNIT + BigInt(fracPadded);
+  if (total <= BigInt(0)) {
+    throw new Error('Amount must be greater than zero.');
+  }
+  return total;
+}
+
+function sacContractId(asset: SupportedAsset): string {
+  if (asset === 'USDC') {
+    return new Asset('USDC', TESTNET_USDC_ISSUER).contractId(Networks.TESTNET);
+  }
+  return Asset.native().contractId(Networks.TESTNET);
+}
+
+function randomPositiveInt64(): xdr.Int64 {
+  const buf = randomBytes(8);
+  buf[0] &= 0x7f; // keep positive signed int64
+  if (buf.every((b) => b === 0)) buf[7] = 1;
+  return xdr.Int64.fromString(BigInt(`0x${buf.toString('hex')}`).toString());
+}
+
+function computeAuthPayload(
+  entry: xdr.SorobanAuthorizationEntry,
+  networkPassphrase: string,
+): Buffer {
+  const creds = entry.credentials().address();
+  const preimage = xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
+    new xdr.HashIdPreimageSorobanAuthorization({
+      networkId: hash(Buffer.from(networkPassphrase)),
+      nonce: creds.nonce(),
+      signatureExpirationLedger: creds.signatureExpirationLedger(),
+      invocation: entry.rootInvocation(),
+    }),
+  );
+  return hash(preimage.toXDR());
 }
 
 function getMissingConfig(): string[] {
@@ -51,26 +125,106 @@ function getMissingConfig(): string[] {
   return missing;
 }
 
-async function waitForTx(server: rpc.Server, hash: string, maxAttempts = 20) {
+async function waitForTx(server: rpc.Server, txHash: string, maxAttempts = 25) {
   for (let i = 0; i < maxAttempts; i++) {
-    const res = await server.getTransaction(hash);
+    const res = await server.getTransaction(txHash);
     if (res.status !== rpc.Api.GetTransactionStatus.NOT_FOUND) {
       return res;
     }
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
-  throw new Error(`Timed out waiting for transaction ${hash}`);
+  throw new Error(`Timed out waiting for transaction ${txHash}`);
 }
 
-export async function GET() {
+function stroopsToDecimal(stroops: bigint): string {
+  const negative = stroops < BigInt(0);
+  const abs = negative ? -stroops : stroops;
+  const whole = abs / STROOPS_PER_UNIT;
+  const frac = (abs % STROOPS_PER_UNIT).toString().padStart(7, '0').slice(0, 2);
+  return `${negative ? '-' : ''}${whole.toString()}.${frac}`;
+}
+
+async function simulateSacBalance(
+  server: rpc.Server,
+  sourceKey: string,
+  seq: string,
+  sacId: string,
+  address: string,
+): Promise<string> {
+  const sac = new Contract(sacId);
+  const tx = new TransactionBuilder(new Account(sourceKey, seq), {
+    fee: BASE_FEE,
+    networkPassphrase: Networks.TESTNET,
+  })
+    .addOperation(sac.call('balance', new Address(address).toScVal()))
+    .setTimeout(30)
+    .build();
+  const sim = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationError(sim) || !sim.result?.retval) {
+    return '0.00';
+  }
+  return stroopsToDecimal(BigInt(scValToNative(sim.result.retval)));
+}
+
+export async function GET(req: Request) {
   const missing = getMissingConfig();
+  const { searchParams } = new URL(req.url);
+  const address = searchParams.get('address')?.trim();
+
+  if (address && address.startsWith('C') && missing.length === 0 && RELAYER_SECRET_KEY) {
+    try {
+      const server = new rpc.Server(RPC_URL);
+      const relayer = Keypair.fromSecret(RELAYER_SECRET_KEY);
+      let deployed = false;
+      try {
+        await server.getContractData(address, xdr.ScVal.scvLedgerKeyContractInstance());
+        deployed = true;
+      } catch {
+        deployed = false;
+      }
+
+      let xlm = '0.00';
+      let usdc = '0.00';
+      if (deployed) {
+        const src = await server.getAccount(relayer.publicKey());
+        const seq = src.sequenceNumber();
+        [xlm, usdc] = await Promise.all([
+          simulateSacBalance(server, relayer.publicKey(), seq, sacContractId('XLM'), address),
+          simulateSacBalance(server, relayer.publicKey(), seq, sacContractId('USDC'), address),
+        ]);
+      }
+
+      return NextResponse.json({
+        ok: true,
+        address,
+        deployed,
+        xlm,
+        usdc,
+        xlmSacId: sacContractId('XLM'),
+        usdcSacId: sacContractId('USDC'),
+      });
+    } catch (err) {
+      return NextResponse.json(
+        { ok: false, error: err instanceof Error ? err.message : 'Balance query failed.' },
+        { status: 500 },
+      );
+    }
+  }
+
   return NextResponse.json({
     ok: true,
     configured: missing.length === 0,
     network: 'testnet',
     rpcUrl: RPC_URL,
     factoryConfigured: Boolean(FACTORY_CONTRACT_ID && FACTORY_CONTRACT_ID.startsWith('C')),
-    relayerMode: OZ_RELAYER_URL ? 'openzeppelin-relayer' : RELAYER_SECRET_KEY ? 'local-testnet-key' : 'unconfigured',
+    factoryContractId: FACTORY_CONTRACT_ID || null,
+    xlmSacId: sacContractId('XLM'),
+    usdcSacId: sacContractId('USDC'),
+    relayerMode: OZ_RELAYER_URL
+      ? 'openzeppelin-relayer'
+      : RELAYER_SECRET_KEY
+        ? 'local-testnet-key'
+        : 'unconfigured',
     missing,
   });
 }
@@ -96,8 +250,8 @@ export async function POST(req: Request) {
     );
   }
 
-  // Optional OpenZeppelin Relayer pass-through for submitted signed XDR.
-  if (body.action === 'submit' && OZ_RELAYER_URL && body.xdr) {
+  // Optional OpenZeppelin Relayer pass-through for pre-signed XDR.
+  if (body.action === 'submit' && OZ_RELAYER_URL && body.xdr && !body.signatureHex) {
     try {
       const ozRes = await fetch(OZ_RELAYER_URL, {
         method: 'POST',
@@ -152,7 +306,11 @@ export async function POST(req: Request) {
 
       if (sendRes.status === 'ERROR') {
         return NextResponse.json(
-          { ok: false, error: 'Factory deploy transaction failed on submission.', detail: sendRes.errorResult?.toXDR('base64') },
+          {
+            ok: false,
+            error: 'Factory deploy transaction failed on submission.',
+            detail: sendRes.errorResult?.toXDR('base64'),
+          },
           { status: 500 },
         );
       }
@@ -182,6 +340,196 @@ export async function POST(req: Request) {
     }
   }
 
+  if (body.action === 'fund') {
+    try {
+      const toAddress = body.to?.trim();
+      if (!toAddress || !toAddress.startsWith('C')) {
+        return NextResponse.json(
+          { ok: false, error: 'Fund recipient must be a valid C... smart account address.' },
+          { status: 400 },
+        );
+      }
+
+      const amountStroops = decimalToStroops(body.amount ?? DEFAULT_FUND_XLM);
+      const xlmSac = new Contract(sacContractId('XLM'));
+      const sourceAccount = await server.getAccount(relayer.publicKey());
+
+      const tx = new TransactionBuilder(sourceAccount, {
+        fee: BASE_FEE,
+        networkPassphrase: Networks.TESTNET,
+      })
+        .addOperation(
+          xlmSac.call(
+            'transfer',
+            new Address(relayer.publicKey()).toScVal(),
+            new Address(toAddress).toScVal(),
+            nativeToScVal(amountStroops, { type: 'i128' }),
+          ),
+        )
+        .setTimeout(60)
+        .build();
+
+      const prepared = await server.prepareTransaction(tx);
+      prepared.sign(relayer);
+      const sendRes = await server.sendTransaction(prepared);
+
+      if (sendRes.status === 'ERROR') {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: 'Testnet XLM funding transaction failed.',
+            detail: sendRes.errorResult?.toXDR('base64'),
+          },
+          { status: 500 },
+        );
+      }
+
+      const finalRes = await waitForTx(server, sendRes.hash);
+      if (finalRes.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
+        return NextResponse.json(
+          { ok: false, error: `Funding transaction ended with status ${finalRes.status}.`, txHash: sendRes.hash },
+          { status: 500 },
+        );
+      }
+
+      return NextResponse.json({
+        ok: true,
+        asset: 'XLM',
+        amount: body.amount ?? DEFAULT_FUND_XLM,
+        to: toAddress,
+        txHash: sendRes.hash,
+        ledger: finalRes.ledger,
+        explorerUrl: `https://stellar.expert/explorer/testnet/tx/${sendRes.hash}`,
+      });
+    } catch (err) {
+      return NextResponse.json(
+        { ok: false, error: err instanceof Error ? err.message : 'Failed to fund Testnet XLM.' },
+        { status: 500 },
+      );
+    }
+  }
+
+  if (body.action === 'prepare') {
+    try {
+      const from = body.from?.trim();
+      const to = body.to?.trim();
+      const asset: SupportedAsset = body.asset === 'USDC' ? 'USDC' : 'XLM';
+
+      if (!from || !from.startsWith('C')) {
+        return NextResponse.json(
+          { ok: false, error: '`from` must be a deployed noklet C... smart account address.' },
+          { status: 400 },
+        );
+      }
+      if (!to || (!to.startsWith('G') && !to.startsWith('C'))) {
+        return NextResponse.json(
+          { ok: false, error: '`to` must be a valid Stellar G... or C... address.' },
+          { status: 400 },
+        );
+      }
+
+      const amountStroops = decimalToStroops(body.amount);
+      const sac = new Contract(sacContractId(asset));
+      const sourceAccount = await server.getAccount(relayer.publicKey());
+      const initialSeq = sourceAccount.sequenceNumber();
+
+      const baseTx = new TransactionBuilder(new Account(relayer.publicKey(), initialSeq), {
+        fee: BASE_FEE,
+        networkPassphrase: Networks.TESTNET,
+      })
+        .addOperation(
+          sac.call(
+            'transfer',
+            new Address(from).toScVal(),
+            new Address(to).toScVal(),
+            nativeToScVal(amountStroops, { type: 'i128' }),
+          ),
+        )
+        .setTimeout(300)
+        .build();
+
+      const sim = await server.simulateTransaction(baseTx);
+      if (rpc.Api.isSimulationError(sim)) {
+        return NextResponse.json(
+          { ok: false, error: `Simulation failed: ${sim.error}` },
+          { status: 400 },
+        );
+      }
+
+      const simAuth = sim.result?.auth ?? [];
+      if (simAuth.length === 0) {
+        return NextResponse.json(
+          { ok: false, error: 'Simulation did not produce a Soroban authorization entry.' },
+          { status: 500 },
+        );
+      }
+
+      const fromStr = Address.fromString(from).toString();
+      const authIndex = simAuth.findIndex((entry) => {
+        if (entry.credentials().switch().name !== 'sorobanCredentialsAddress') return false;
+        return Address.fromScAddress(entry.credentials().address().address()).toString() === fromStr;
+      });
+
+      if (authIndex < 0) {
+        return NextResponse.json(
+          { ok: false, error: `No authorization entry found for smart account ${from}.` },
+          { status: 500 },
+        );
+      }
+
+      const expirationLedger = sim.latestLedger + 100;
+      const nonce = randomPositiveInt64();
+
+      // Clone and populate nonce + expiration on the target address credential.
+      const updatedAuth = simAuth.map((entry, idx) => {
+        const clone = xdr.SorobanAuthorizationEntry.fromXDR(entry.toXDR());
+        if (idx === authIndex) {
+          const creds = clone.credentials().address();
+          creds.nonce(nonce);
+          creds.signatureExpirationLedger(expirationLedger);
+          creds.signature(xdr.ScVal.scvVoid());
+        }
+        return clone;
+      });
+
+      const payloadBuf = computeAuthPayload(updatedAuth[authIndex], Networks.TESTNET);
+
+      // Build a fresh unsigned tx carrying the InvokeHostFunctionOp with our updated auth array.
+      const txEnv = baseTx.toEnvelope().v1().tx();
+      const invokeOp = txEnv.operations()[0].body().invokeHostFunctionOp();
+      const rebuiltTx = new TransactionBuilder(new Account(relayer.publicKey(), initialSeq), {
+        fee: BASE_FEE,
+        networkPassphrase: Networks.TESTNET,
+      })
+        .addOperation(
+          Operation.invokeHostFunction({
+            func: invokeOp.hostFunction(),
+            auth: updatedAuth,
+          }),
+        )
+        .setTimeout(300)
+        .build();
+
+      return NextResponse.json({
+        ok: true,
+        preparedXdr: rebuiltTx.toXDR(),
+        payloadHex: payloadBuf.toString('hex'),
+        nonce: nonce.toString(),
+        expirationLedger,
+        authIndex,
+        asset,
+        amount: body.amount,
+        from,
+        to,
+      });
+    } catch (err) {
+      return NextResponse.json(
+        { ok: false, error: err instanceof Error ? err.message : 'Failed to prepare transfer.' },
+        { status: 500 },
+      );
+    }
+  }
+
   if (body.action === 'submit') {
     if (!body.xdr) {
       return NextResponse.json(
@@ -196,20 +544,63 @@ export async function POST(req: Request) {
     }
 
     try {
-      const parsed = TransactionBuilder.fromXDR(body.xdr, Networks.TESTNET);
-      const prepared = await server.prepareTransaction(parsed);
-      const sponsored = TransactionBuilder.buildFeeBumpTransaction(
-        relayer,
-        '100000',
-        prepared as unknown as Parameters<typeof TransactionBuilder.buildFeeBumpTransaction>[2],
-        Networks.TESTNET,
-      );
-      sponsored.sign(relayer);
+      const parsed = TransactionBuilder.fromXDR(body.xdr, Networks.TESTNET) as Transaction;
 
-      const sendRes = await server.sendTransaction(sponsored);
+      let txToSimulate: Transaction = parsed;
+
+      if (body.signatureHex) {
+        const sigBuf = hexToBuffer(body.signatureHex);
+        if (sigBuf.length !== 3309) {
+          return NextResponse.json(
+            { ok: false, error: `Expected 3,309-byte ML-DSA-65 signature, got ${sigBuf.length} bytes.` },
+            { status: 400 },
+          );
+        }
+
+        const envelope = parsed.toEnvelope();
+        const invokeOp = envelope.v1().tx().operations()[0].body().invokeHostFunctionOp();
+        const authList = invokeOp.auth() ?? [];
+        const targetIdx = body.authIndex ?? 0;
+        const target = authList[targetIdx];
+        if (!target || target.credentials().switch().name !== 'sorobanCredentialsAddress') {
+          return NextResponse.json(
+            { ok: false, error: 'Target Soroban address authorization entry not found in XDR.' },
+            { status: 400 },
+          );
+        }
+
+        target.credentials().address().signature(xdr.ScVal.scvBytes(sigBuf));
+        txToSimulate = TransactionBuilder.fromXDR(
+          envelope.toXDR('base64'),
+          Networks.TESTNET,
+        ) as Transaction;
+      }
+
+      // Re-simulate with the real 3,309-byte ML-DSA-65 signature attached so Soroban Core
+      // runs `__check_auth` -> `ml_dsa_65_verify` and computes exact fees & footprint.
+      const sim = await server.simulateTransaction(txToSimulate);
+      if (rpc.Api.isSimulationError(sim)) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: 'AUTH_SIMULATION_FAILED',
+            error: `On-chain verification failed during simulation: ${sim.error}`,
+          },
+          { status: 400 },
+        );
+      }
+
+      const assembled = rpc.assembleTransaction(txToSimulate, sim).build();
+      assembled.sign(relayer);
+
+      const sendRes = await server.sendTransaction(assembled);
       if (sendRes.status === 'ERROR') {
         return NextResponse.json(
-          { ok: false, error: 'Relayer submission failed.', detail: sendRes.errorResult?.toXDR('base64') },
+          {
+            ok: false,
+            error: 'Relayer submission failed.',
+            detail: sendRes.errorResult?.toXDR('base64'),
+          },
           { status: 500 },
         );
       }

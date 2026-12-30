@@ -16,11 +16,20 @@ export interface NokletTransactionSummary {
   recipient?: string;
 }
 
+export interface NokletTransferIntent {
+  from: string;
+  to: string;
+  amount: string;
+  asset: 'XLM' | 'USDC';
+}
+
 export interface NokletSignTransactionParams {
   /** Base64-encoded unsigned Soroban transaction or authorization entry XDR. */
   xdr?: string;
   /** Optional 32-byte hex authorization payload (used for direct auth demos when XDR is omitted). */
   payloadHex?: string;
+  /** Optional Soroban SAC transfer intent prepared & relayed end-to-end by noklet.me. */
+  transfer?: NokletTransferIntent;
   /** Human-readable description displayed in the noklet.me approval popup. */
   summary: NokletTransactionSummary;
 }
@@ -227,6 +236,7 @@ export function createNokletClient(options: NokletClientOptions = {}): NokletCli
         appOrigin: typeof window !== 'undefined' ? window.location.origin : '',
         xdr: params.xdr ?? null,
         payloadHex: params.payloadHex ?? null,
+        transfer: params.transfer ?? null,
         summary: params.summary,
       });
     },

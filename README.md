@@ -75,10 +75,13 @@ Then copy `apps/web/.env.example` to `apps/web/.env.local` and fill in:
 | `noklet-account` Wasm Hash | `8a44d81b3cb1ff0dac76982ae401858f90b0c76ea69df7b2b6b866694eb4ec2e` ([upload tx](https://stellar.expert/explorer/testnet/tx/1cf5a159c71d62dc3e356c54a85a6f25ec4a7cc422121dc46300304b41210ae4)) |
 | `noklet-factory` Contract ID | [`CBHB3WSIRF2TTHW5ARVEML7PPK6EYZA66VNWN3BAAOMFHCQXVWRLGJCP`](https://stellar.expert/explorer/testnet/contract/CBHB3WSIRF2TTHW5ARVEML7PPK6EYZA66VNWN3BAAOMFHCQXVWRLGJCP) ([deploy tx](https://stellar.expert/explorer/testnet/tx/7b32dc7f11b41d0b781322b59c150d2abcba39d61089025d74b9f0af887fe425)) |
 | Sample deployed `noklet-account` | [`CAWIRGP5EK5XMZ3V7CWI5K5ITZN26PKCYFOKYKTK2G47HZKPOHAATNKL`](https://stellar.expert/explorer/testnet/contract/CAWIRGP5EK5XMZ3V7CWI5K5ITZN26PKCYFOKYKTK2G47HZKPOHAATNKL) ([deploy tx](https://stellar.expert/explorer/testnet/tx/0f785873621cbeca70a62d58c8316c2550afbb4d8a8d8a81b0df7e845aa5a9e0)) |
+| Sample funding (5 XLM via native XLM SAC) | [`7c203f58bc2d544fc58d0f560a1fce86bdee869ad124282b9fe1c0c86f7f8991`](https://stellar.expert/explorer/testnet/tx/7c203f58bc2d544fc58d0f560a1fce86bdee869ad124282b9fe1c0c86f7f8991) |
+| **Live ML-DSA-65 `__check_auth` transfer (1 XLM)** | [`09948506597bdf8cdb0f9e6b82c0b76f0ccf874d90fe63887c97e252251b0f43`](https://stellar.expert/explorer/testnet/tx/09948506597bdf8cdb0f9e6b82c0b76f0ccf874d90fe63887c97e252251b0f43) (ledger `6513331`, tampered sig rejected) |
 | Deployer / Testnet sponsor | `GBWKCXSAXXPCI4MOB6KRQCPRKZQFVFVSVHQJOLYVX2XE4GKE4LRX5C3Q` |
 
 - `compute_address` on-chain matches `deriveDeterministicAddress()` in `apps/web/src/lib/stellar.ts` **character-for-character**.
 - `owner()` on the sample deployed account returns the exact 1,952-byte ML-DSA-65 public key, and `is_deployed()` returns `true`.
+- End-to-end native XLM SAC `transfer` authorized by a **3,309-byte ML-DSA-65 signature** verified on-chain via Protocol 30 `CAP-0087` `ml_dsa_65_verify` (balance dropped from `5.00 XLM` to `4.00 XLM`), while a tampered signature was rejected during simulation.
 
 ---
 
@@ -88,14 +91,14 @@ Then copy `apps/web/.env.example` to `apps/web/.env.local` and fill in:
   - Real-device WebAuthn PRF on `https://noklet.me/prf-test` (laptop + reload + phone): identical 32-byte seed (`d86efe…7bf34d`), identical 1,952 B ML-DSA-65 pubkey (`63efa5...674404`), 3,309 B signature verified, tampered sig & wrong payload rejected.
   - `@noble/post-quantum@0.8.1` deterministic check + full production builds for `@noklet/sdk`, `@noklet/web`, `@noklet/demo-a`, `@noklet/demo-b`.
   - Soroban `cargo test --workspace` (3/3 `noklet-account` tests passed), Wasm release builds (`noklet_account.wasm` 4,331 B, `noklet_factory.wasm` 2,537 B), Testnet upload/deploy, and live `deploy_account` parity check.
-  - `apps/web/.env.local` configured locally (gitignored) with `NEXT_PUBLIC_FACTORY_CONTRACT_ID` and funded Testnet `RELAYER_SECRET_KEY`.
+  - **Live on-chain `ml_dsa_65_verify` `__check_auth` transfer** on Stellar Testnet (ledger `6513331`, tx `09948506597bdf8cdb0f9e6b82c0b76f0ccf874d90fe63887c97e252251b0f43`) + tampered signature rejected.
+  - Real SAC `balance(Address)` reads (XLM + USDC), `fund` (10 Testnet XLM), `prepare`, and `submit` wired in `/api/relay`, `apps/web` Send form, `/popup`, `@noklet/sdk`, and Demo App A (`Send 1 test XLM tip`).
 - **Pending:**
-  1. Execute and verify a live on-chain `ml_dsa_65_verify` `__check_auth` transaction hash (e.g., SAC transfer from a deployed `noklet-account`).
-  2. Wire full unsigned SAC transfer XDR construction in `apps/web` (portfolio Send) and `apps/demo-a` (1 test USDC tip), replacing `SIGNED_LOCAL_NO_XDR`.
-  3. Set `NEXT_PUBLIC_FACTORY_CONTRACT_ID` and `RELAYER_SECRET_KEY` in production hosting env vars for `noklet.me`, and deploy Demo App A & B on separate origins.
-  4. SEP-45 backend sign-in challenge verification.
-  5. Stellar Registry reproducible build for `noklet-account` + EURC balance support.
-  6. Post-MVP security: quantum-resistant recovery/guardian design, spending limits, key rotation, and upgrade path.
+  1. Set `NEXT_PUBLIC_FACTORY_CONTRACT_ID` and `RELAYER_SECRET_KEY` in production hosting env vars for `noklet.me`, and deploy Demo App A & B on separate origins.
+  2. Test the full browser flow on `noklet.me` (create passkey → deploy → fund 10 XLM → Send / Tip from Demo App A → reconnect on Demo App B).
+  3. SEP-45 backend sign-in challenge verification.
+  4. Stellar Registry reproducible build for `noklet-account` + EURC balance support.
+  5. Post-MVP security: quantum-resistant recovery/guardian design, spending limits, key rotation, and upgrade path.
 
 ---
 

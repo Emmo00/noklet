@@ -8,8 +8,9 @@ import {
 const NOKLET_POPUP_URL =
   import.meta.env.VITE_NOKLET_POPUP_URL || 'http://localhost:3000';
 
+// Returns Testnet XLM tips cleanly to the noklet Testnet sponsor/relayer account.
 const DEMO_RECIPIENT =
-  'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+  'GBWKCXSAXXPCI4MOB6KRQCPRKZQFVFVSVHQJOLYVX2XE4GKE4LRX5C3Q';
 
 export default function App() {
   const client = useMemo(
@@ -42,11 +43,17 @@ export default function App() {
     setReceipt(null);
     try {
       const res = await client.signTransaction({
+        transfer: {
+          from: account.address,
+          to: DEMO_RECIPIENT,
+          amount: '1',
+          asset: 'XLM',
+        },
         summary: {
-          title: 'Send 1 test USDC tip',
-          detail: 'Tip Jar is requesting a single ML-DSA-65 signed authorization for 1 test USDC on Stellar Testnet.',
+          title: 'Send 1 test XLM tip',
+          detail: 'Tip Jar is requesting a live Soroban SAC transfer verified on-chain via ML-DSA-65 on Stellar Testnet.',
           amount: '1.00',
-          asset: 'USDC',
+          asset: 'XLM',
           recipient: DEMO_RECIPIENT,
         },
       });
@@ -119,7 +126,7 @@ export default function App() {
 
               <div className="actions">
                 <button className="btn-primary" onClick={handleTip} disabled={busy}>
-                  {busy ? 'Waiting for signature…' : 'Send 1 test USDC tip'}
+                  {busy ? 'Waiting for signature…' : 'Send 1 test XLM tip'}
                 </button>
                 <button className="btn-ghost" onClick={() => { setAccount(null); setReceipt(null); }}>
                   Disconnect

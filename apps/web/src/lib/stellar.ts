@@ -70,7 +70,7 @@ export interface WalletBalances {
   xlm: string;
   usdc: string;
   deployed: boolean;
-  source: 'horizon' | 'rpc-only' | 'unconfigured';
+  source: 'sac-rpc' | 'rpc-only' | 'unconfigured';
 }
 
 export interface WalletActivityItem {
@@ -82,21 +82,10 @@ export interface WalletActivityItem {
 }
 
 /**
- * Fetches Testnet balances for a `C...` smart account address.
- * Uses Horizon for classic/SAC fallback reads where available, and Soroban RPC
- * to confirm whether the contract instance is deployed on-chain.
+ * Fetches live Testnet XLM & USDC balances for a `C...` smart account via our
+ * server-side Soroban SAC `balance(Address)` simulation endpoint.
  */
 export async function fetchWalletBalances(address: string): Promise<WalletBalances> {
-  let deployed = false;
-
-  try {
-    const server = new rpc.Server(TESTNET_RPC_URL);
-    await server.getContractData(address, xdr.ScVal.scvLedgerKeyContractInstance());
-    deployed = true;
-  } catch {
-    deployed = false;
-  }
-
   if (!isFactoryConfigured()) {
     return {
       xlm: '0.00',
@@ -106,28 +95,32 @@ export async function fetchWalletBalances(address: string): Promise<WalletBalanc
     };
   }
 
-  // Classic Horizon `/accounts/` only accepts G... addresses, so for C... contracts
-  // we query Horizon transactions/operations or native SAC simulation gracefully.
   try {
-    const res = await fetch(
-      `${TESTNET_HORIZON_URL}/accounts/${encodeURIComponent(address)}`,
-      { cache: 'no-store' },
-    );
+    const res = await fetch(`/api/relay?address=${encodeURIComponent(address)}`, {
+      cache: 'no-store',
+    });
     if (res.ok) {
       const data = await res.json();
-      const balances: Array<{ asset_type: string; asset_code?: string; balance: string }> =
-        data.balances ?? [];
-      const xlm = balances.find((b) => b.asset_type === 'native')?.balance ?? '0.00';
-      const usdc = balances.find((b) => b.asset_code === 'USDC')?.balance ?? '0.00';
-      return {
-        xlm: Number(xlm).toFixed(2),
-        usdc: Number(usdc).toFixed(2),
-        deployed,
-        source: 'horizon',
-      };
+      if (data?.ok && typeof data.xlm === 'string') {
+        return {
+          xlm: data.xlm,
+          usdc: data.usdc ?? '0.00',
+          deployed: Boolean(data.deployed),
+          source: 'sac-rpc',
+        };
+      }
     }
   } catch {
-    // Fall through to RPC-only status.
+    // Fall through to direct contract existence check.
+  }
+
+  let deployed = false;
+  try {
+    const server = new rpc.Server(TESTNET_RPC_URL);
+    await server.getContractData(address, xdr.ScVal.scvLedgerKeyContractInstance());
+    deployed = true;
+  } catch {
+    deployed = false;
   }
 
   return {
