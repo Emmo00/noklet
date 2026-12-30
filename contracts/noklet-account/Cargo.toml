@@ -2,7 +2,15 @@
 name = "noklet-account"
 version = "0.1.0"
 edition = "2021"
+description = "Passkey-unlocked, quantum-resistant Soroban smart account verifying ML-DSA-65 (Protocol 30 CAP-0087)"
+license = "MIT"
+repository = "https://github.com/Emmo00/noklet"
+homepage = "https://noklet.me"
 publish = false
+
+[package.metadata.stellar]
+cargo_inherit = true
+source_repo = "github:Emmo00/noklet"
 
 [lib]
 crate-type = ["cdylib"]

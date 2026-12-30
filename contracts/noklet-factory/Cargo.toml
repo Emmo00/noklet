@@ -2,7 +2,15 @@
 name = "noklet-factory"
 version = "0.1.0"
 edition = "2021"
+description = "Deterministic factory for noklet-account smart accounts (salt = sha256(ml_dsa_65_pubkey))"
+license = "MIT"
+repository = "https://github.com/Emmo00/noklet"
+homepage = "https://noklet.me"
 publish = false
+
+[package.metadata.stellar]
+cargo_inherit = true
+source_repo = "github:Emmo00/noklet"
 
 [lib]
 crate-type = ["cdylib"]

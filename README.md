@@ -85,20 +85,41 @@ Then copy `apps/web/.env.example` to `apps/web/.env.local` and fill in:
 
 ---
 
+## Reproducible Build & Stellar Registry (SEP-58)
+
+Both Soroban contracts are pinned to **Rust `1.96.0`** (`wasm32v1-none`, [contracts/rust-toolchain.toml](contracts/rust-toolchain.toml)) and **Stellar CLI `30.1.0`** with `[package.metadata.stellar]` SEP-58 metadata. Two independent clean builds (`--locked`) matched byte-for-byte and matched our live Testnet deployment:
+
+| Contract | Reproducible Wasm SHA-256 | Size |
+|---|---|---|
+| `noklet-account` | `8a44d81b3cb1ff0dac76982ae401858f90b0c76ea69df7b2b6b866694eb4ec2e` | `4,331 B` |
+| `noklet-factory` | `5f5b69a6a3ec80f220bd9ec55846631190787beb2341b3b04d9bbb01647ea0de` | `2,537 B` |
+
+Independently verify from a clean checkout:
+
+```bash
+cd contracts
+stellar contract build --package noklet-account --locked
+stellar contract build --package noklet-factory --locked
+sha256sum target/wasm32v1-none/release/noklet_*.wasm
+stellar contract build archive --dry-run
+```
+
+- **CI Attestation:** [.github/workflows/contract-reproducible-build.yml](.github/workflows/contract-reproducible-build.yml) runs `cargo test --workspace --locked`, builds both `.wasm` binaries, creates a SEP-58 source archive, and attaches GitHub build provenance attestations (`actions/attest-build-provenance@v2`).
+- **Stellar Registry publish script:** `./contracts/scripts/publish-registry.sh noklet-deployer noklet-account 0.1.0 testnet` (requires `cargo install --locked stellar-registry-cli`).
+
+---
+
 ## Build Verification Status (Honest Real vs. Pending)
 
 - **Verified:**
   - Real-device WebAuthn PRF on `https://noklet.me/prf-test` (laptop + reload + phone): identical 32-byte seed (`d86efe…7bf34d`), identical 1,952 B ML-DSA-65 pubkey (`63efa5...674404`), 3,309 B signature verified, tampered sig & wrong payload rejected.
   - `@noble/post-quantum@0.8.1` deterministic check + full production builds for `@noklet/sdk`, `@noklet/web`, `@noklet/demo-a`, `@noklet/demo-b`.
-  - Soroban `cargo test --workspace` (3/3 `noklet-account` tests passed), Wasm release builds (`noklet_account.wasm` 4,331 B, `noklet_factory.wasm` 2,537 B), Testnet upload/deploy, and live `deploy_account` parity check.
+  - Soroban `cargo test --workspace` (3/3 `noklet-account` tests passed), Wasm release builds verified **byte-for-byte reproducible** against live Testnet hashes.
   - **Live on-chain `ml_dsa_65_verify` `__check_auth` transfer** on Stellar Testnet (ledger `6513331`, tx `09948506597bdf8cdb0f9e6b82c0b76f0ccf874d90fe63887c97e252251b0f43`) + tampered signature rejected.
-  - Real SAC `balance(Address)` reads (XLM + USDC), `fund` (10 Testnet XLM), `prepare`, and `submit` wired in `/api/relay`, `apps/web` Send form, `/popup`, `@noklet/sdk`, and Demo App A (`Send 1 test XLM tip`).
+  - Real SAC `balance(Address)` reads & transfers (XLM + Test USDC + Test EURC), `fund`, Send, `/popup`, `@noklet/sdk`, Demo App A, Demo App B backend-verified ML-DSA-65 sign-in challenge, Soroban `getEvents` activity feed, and `app.noklet.me` subdomain middleware + shared WebAuthn `rpId`.
 - **Pending:**
-  1. Set `NEXT_PUBLIC_FACTORY_CONTRACT_ID` and `RELAYER_SECRET_KEY` in production hosting env vars for `noklet.me`, and deploy Demo App A & B on separate origins.
-  2. Test the full browser flow on `noklet.me` (create passkey → deploy → fund 10 XLM → Send / Tip from Demo App A → reconnect on Demo App B).
-  3. SEP-45 backend sign-in challenge verification.
-  4. Stellar Registry reproducible build for `noklet-account` + EURC balance support.
-  5. Post-MVP security: quantum-resistant recovery/guardian design, spending limits, key rotation, and upgrade path.
+  1. Push and run `.github/workflows/contract-reproducible-build.yml` on GitHub for public build attestation, then optionally run `publish-registry.sh` (after `cargo install --locked stellar-registry-cli`).
+  2. Post-MVP security: quantum-resistant recovery/guardian design, spending limits, key rotation, and upgrade path.
 
 ---
 

@@ -1,0 +1,83 @@
+name: Soroban Reproducible Build & Attestation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+      - main
+    paths:
+      - "contracts/**"
+      - ".github/workflows/contract-reproducible-build.yml"
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+env:
+  RUST_VERSION: "1.96.0"
+  STELLAR_CLI_VERSION: "v30.1.0"
+
+jobs:
+  build-and-attest:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: contracts
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain (${{ env.RUST_VERSION }})
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: wasm32v1-none
+
+      - name: Install pinned Stellar CLI (${{ env.STELLAR_CLI_VERSION }})
+        run: |
+          set -euo pipefail
+          URL="https://github.com/stellar/stellar-cli/releases/download/${STELLAR_CLI_VERSION}/stellar-cli-${STELLAR_CLI_VERSION#v}-x86_64-unknown-linux-gnu.tar.gz"
+          TMPDIR="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR"' EXIT
+          curl -fsSL "$URL" -o "$TMPDIR/stellar.tar.gz"
+          tar -xzf "$TMPDIR/stellar.tar.gz" -C "$TMPDIR"
+          BIN="$(find "$TMPDIR" -type f -name stellar | head -n 1)"
+          install -m 0755 "$BIN" /usr/local/bin/stellar
+          stellar --version
+
+      - name: Run contract unit tests
+        run: cargo test --workspace --locked
+
+      - name: Build reproducible Wasm artifacts (--locked)
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          stellar contract build --package noklet-account --locked --out-dir dist
+          stellar contract build --package noklet-factory --locked --out-dir dist
+          sha256sum dist/*.wasm | tee dist/SHA256SUMS.txt
+
+      - name: Generate SEP-58 source archive
+        run: |
+          set -euo pipefail
+          stellar contract build archive -o dist/noklet-contracts-source.tar.gz
+          sha256sum dist/noklet-contracts-source.tar.gz >> dist/SHA256SUMS.txt
+
+      - name: Upload Wasm & source archive artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: noklet-soroban-contracts-${{ github.sha }}
+          path: |
+            contracts/dist/*.wasm
+            contracts/dist/*.tar.gz
+            contracts/dist/SHA256SUMS.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            contracts/dist/noklet_account.wasm
+            contracts/dist/noklet_factory.wasm
+            contracts/dist/noklet-contracts-source.tar.gz
