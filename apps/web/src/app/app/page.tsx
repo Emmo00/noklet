@@ -52,9 +52,13 @@ export default function WalletAppPage() {
   const [sendTxUrl, setSendTxUrl] = useState<string | null>(null);
   const [sendTxHash, setSendTxHash] = useState<string | null>(null);
   const [funding, setFunding] = useState(false);
+  const [homeUrl, setHomeUrl] = useState('/');
 
   useEffect(() => {
     setHasSavedPasskey(Boolean(getSavedCredentialId()));
+    if (window.location.hostname.toLowerCase() === 'app.noklet.me') {
+      setHomeUrl('https://noklet.me');
+    }
   }, []);
 
   const refreshChainData = useCallback(async (address: string) => {
@@ -313,10 +317,10 @@ export default function WalletAppPage() {
       <header className="w-full bg-[var(--color-paper-white)] border-b border-black/[0.04]">
         <div className="mx-auto flex h-[72px] max-w-[1200px] items-center justify-between px-6">
           <div className="flex items-center gap-3">
-            <Link href="/" className="flex items-center gap-2 text-[var(--color-aubergine-ink)]">
+            <a href={homeUrl} className="flex items-center gap-2 text-[var(--color-aubergine-ink)]">
               <BrandMark size={18} />
               <span className="text-[16px] font-medium tracking-[-0.02em]">noklet</span>
-            </Link>
+            </a>
             <span className="rounded-full bg-[var(--color-bone)] px-2.5 py-0.5 text-[11px] text-[var(--color-graphite)]">
               Wallet · Testnet
             </span>
@@ -326,9 +330,9 @@ export default function WalletAppPage() {
             <Link href="/prf-test" className="hidden text-[14px] text-[var(--color-charcoal)] hover:text-[var(--color-aubergine-ink)] sm:inline">
               PRF diagnostic
             </Link>
-            <Link href="/" className="duna-btn-ghost">
+            <a href={homeUrl} className="duna-btn-ghost">
               Home
-            </Link>
+            </a>
             {wallet && (
               <button onClick={handleSignOut} className="duna-btn-primary">
                 Lock wallet

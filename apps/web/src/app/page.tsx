@@ -11,6 +11,8 @@ interface RelayStatus {
   relayerMode: string;
 }
 
+const APP_URL = process.env.NEXT_PUBLIC_APP_URL || '/app';
+
 export default function HomePage() {
   const [relayStatus, setRelayStatus] = useState<RelayStatus | null>(null);
 
@@ -46,9 +48,9 @@ export default function HomePage() {
             </Link>
           </nav>
 
-          <Link href="/app" className="duna-btn-primary">
+          <a href={APP_URL} className="duna-btn-primary">
             Open wallet
-          </Link>
+          </a>
         </div>
       </header>
 
@@ -72,9 +74,9 @@ export default function HomePage() {
             </p>
 
             <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
-              <Link href="/app" className="duna-btn-hero">
+              <a href={APP_URL} className="duna-btn-hero">
                 Launch wallet
-              </Link>
+              </a>
               <Link href="/prf-test" className="duna-btn-ghost px-6 py-4 text-[15px]">
                 Run PRF device check
               </Link>
@@ -234,9 +236,9 @@ export default function HomePage() {
               <div className="flex items-center justify-between border-b border-black/[0.06] pb-2.5">
                 <dt className="text-[var(--color-stone)]">Wallet workspace</dt>
                 <dd>
-                  <Link href="/app" className="underline underline-offset-4 text-[var(--color-aubergine-ink)]">
-                    /app
-                  </Link>
+                  <a href={APP_URL} className="underline underline-offset-4 text-[var(--color-aubergine-ink)]">
+                    {APP_URL.startsWith('http') ? APP_URL.replace(/^https?:\/\//, '') : APP_URL}
+                  </a>
                 </dd>
               </div>
               <div className="flex items-center justify-between">

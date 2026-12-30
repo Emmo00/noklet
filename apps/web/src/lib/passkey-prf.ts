@@ -115,6 +115,18 @@ function randomChallenge(): ArrayBuffer {
   return bytes.buffer;
 }
 
+/**
+ * Resolves the WebAuthn Relying Party ID so passkeys created on `noklet.me`
+ * work identically on `app.noklet.me` (and any `*.noklet.me` subdomain).
+ */
+export function resolveRpId(): string {
+  const host = window.location.hostname.toLowerCase();
+  if (host === 'noklet.me' || host.endsWith('.noklet.me')) {
+    return 'noklet.me';
+  }
+  return host;
+}
+
 function assertWebAuthnAvailable(): void {
   if (typeof window === 'undefined' || !window.PublicKeyCredential || !navigator.credentials) {
     throw new Error('WebAuthn passkeys are not available in this browser.');
@@ -177,7 +189,7 @@ export async function createPasskeyAndDeriveKey(displayName = 'noklet user'): Pr
       challenge: randomChallenge(),
       rp: {
         name: 'noklet',
-        id: window.location.hostname,
+        id: resolveRpId(),
       },
       user: {
         id: userId.buffer,
@@ -256,7 +268,7 @@ export async function authenticatePasskeyAndDeriveKey(
   const getOptions: CredentialRequestOptions = {
     publicKey: {
       challenge: randomChallenge(),
-      rpId: window.location.hostname,
+      rpId: resolveRpId(),
       allowCredentials,
       userVerification: 'required',
       timeout: 60_000,
