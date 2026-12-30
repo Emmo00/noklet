@@ -29,7 +29,7 @@ interface IncomingRequest {
       from: string;
       to: string;
       amount: string;
-      asset: 'XLM' | 'USDC';
+      asset: 'XLM' | 'USDC' | 'EURC';
     } | null;
     summary?: {
       title: string;

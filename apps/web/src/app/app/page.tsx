@@ -45,7 +45,7 @@ export default function WalletAppPage() {
   const [activity, setActivity] = useState<WalletActivityItem[]>([]);
   const [refreshing, setRefreshing] = useState(false);
 
-  const [sendAsset, setSendAsset] = useState<'USDC' | 'XLM'>('XLM');
+  const [sendAsset, setSendAsset] = useState<'XLM' | 'USDC' | 'EURC'>('XLM');
   const [sendRecipient, setSendRecipient] = useState('');
   const [sendAmount, setSendAmount] = useState('');
   const [sendNotice, setSendNotice] = useState<string | null>(null);
@@ -63,7 +63,13 @@ export default function WalletAppPage() {
 
   const refreshChainData = useCallback(async (address: string) => {
     if (!isFactoryConfigured()) {
-      setBalances({ xlm: '0.00', usdc: '0.00', deployed: false, source: 'unconfigured' });
+      setBalances({
+        xlm: '0.00',
+        usdc: '0.00',
+        eurc: '0.00',
+        deployed: false,
+        source: 'unconfigured',
+      });
       setActivity([]);
       return;
     }
@@ -79,6 +85,7 @@ export default function WalletAppPage() {
           setBalances({
             xlm: typeof data.xlm === 'string' ? data.xlm : '0.00',
             usdc: typeof data.usdc === 'string' ? data.usdc : '0.00',
+            eurc: typeof data.eurc === 'string' ? data.eurc : '0.00',
             deployed: Boolean(data.deployed),
             source: 'sac-rpc',
           });
@@ -479,10 +486,10 @@ export default function WalletAppPage() {
               </div>
             )}
 
-            <div className="mt-8 grid gap-6 md:grid-cols-3">
+            <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div className="duna-panel p-6">
                 <p className="text-[13px] text-[var(--color-stone)]">XLM balance (Testnet)</p>
-                <p className="mt-2 duna-heading-lg text-[40px] text-[var(--color-aubergine-ink)]">
+                <p className="mt-2 duna-heading-lg text-[36px] text-[var(--color-aubergine-ink)]">
                   {balances?.xlm ?? '0.00'}
                 </p>
                 <p className="mt-2 text-[12px] text-[var(--color-warm-ash)]">
@@ -496,7 +503,7 @@ export default function WalletAppPage() {
 
               <div className="duna-panel p-6">
                 <p className="text-[13px] text-[var(--color-stone)]">Test USDC balance</p>
-                <p className="mt-2 duna-heading-lg text-[40px] text-[var(--color-aubergine-ink)]">
+                <p className="mt-2 duna-heading-lg text-[36px] text-[var(--color-aubergine-ink)]">
                   {balances?.usdc ?? '0.00'}
                 </p>
                 <p className="mt-2 text-[12px] text-[var(--color-warm-ash)]">
@@ -505,12 +512,22 @@ export default function WalletAppPage() {
               </div>
 
               <div className="duna-panel p-6">
+                <p className="text-[13px] text-[var(--color-stone)]">Test EURC balance</p>
+                <p className="mt-2 duna-heading-lg text-[36px] text-[var(--color-aubergine-ink)]">
+                  {balances?.eurc ?? '0.00'}
+                </p>
+                <p className="mt-2 text-[12px] text-[var(--color-warm-ash)]">
+                  Circle Testnet SAC asset
+                </p>
+              </div>
+
+              <div className="duna-panel p-6">
                 <p className="text-[13px] text-[var(--color-stone)]">On-chain verifier</p>
-                <p className="mt-2 duna-subheading text-[20px] text-[var(--color-aubergine-ink)]">
+                <p className="mt-2 duna-subheading text-[19px] text-[var(--color-aubergine-ink)]">
                   ml_dsa_65_verify
                 </p>
                 <p className="mt-2 text-[12px] text-[var(--color-warm-ash)]">
-                  {ML_DSA_65_PUBKEY_BYTES} B key · {ML_DSA_65_SIG_BYTES} B sig · empty context
+                  {ML_DSA_65_PUBKEY_BYTES} B key · {ML_DSA_65_SIG_BYTES} B sig
                 </p>
               </div>
             </div>
@@ -530,8 +547,8 @@ export default function WalletAppPage() {
                     <label className="mb-1.5 block text-[13px] text-[var(--color-graphite)]">
                       Asset
                     </label>
-                    <div className="flex gap-2">
-                      {(['XLM', 'USDC'] as const).map((asset) => (
+                    <div className="flex flex-wrap gap-2">
+                      {(['XLM', 'USDC', 'EURC'] as const).map((asset) => (
                         <button
                           key={asset}
                           type="button"
@@ -542,7 +559,7 @@ export default function WalletAppPage() {
                               : 'duna-btn-ghost py-2 px-4 text-[13px]'
                           }
                         >
-                          {asset === 'USDC' ? 'Test USDC' : 'XLM'}
+                          {asset === 'XLM' ? 'XLM' : `Test ${asset}`}
                         </button>
                       ))}
                     </div>

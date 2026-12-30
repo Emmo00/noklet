@@ -26,11 +26,14 @@ const OZ_RELAYER_API_KEY = process.env.OZ_RELAYER_API_KEY || '';
 const TESTNET_USDC_ISSUER =
   process.env.NEXT_PUBLIC_USDC_ISSUER ||
   'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+const TESTNET_EURC_ISSUER =
+  process.env.NEXT_PUBLIC_EURC_ISSUER ||
+  'GB3Q6QDZYTHWT7E5PVS3W7FUT5GVAFC5KSZFFLPU25GO7VTC3NM2ZTVO';
 
 const STROOPS_PER_UNIT = BigInt(10_000_000);
 const DEFAULT_FUND_XLM = '10';
 
-type SupportedAsset = 'XLM' | 'USDC';
+type SupportedAsset = 'XLM' | 'USDC' | 'EURC';
 
 interface DeployBody {
   action: 'deploy';
@@ -87,6 +90,9 @@ function decimalToStroops(amount: string): bigint {
 function sacContractId(asset: SupportedAsset): string {
   if (asset === 'USDC') {
     return new Asset('USDC', TESTNET_USDC_ISSUER).contractId(Networks.TESTNET);
+  }
+  if (asset === 'EURC') {
+    return new Asset('EURC', TESTNET_EURC_ISSUER).contractId(Networks.TESTNET);
   }
   return Asset.native().contractId(Networks.TESTNET);
 }
@@ -172,7 +178,7 @@ interface ActivityEvent {
   ledger: number;
   createdAt: string;
   direction: 'Sent' | 'Received';
-  asset: 'XLM' | 'USDC';
+  asset: SupportedAsset;
   amount: string;
   counterparty: string;
   type: string;
@@ -197,6 +203,7 @@ async function fetchSacTransferEvents(
   address: string,
   xlmSacId: string,
   usdcSacId: string,
+  eurcSacId: string,
 ): Promise<ActivityEvent[]> {
   try {
     const latest = await server.getLatestLedger();
@@ -210,7 +217,7 @@ async function fetchSacTransferEvents(
       filters: [
         {
           type: 'contract',
-          contractIds: [xlmSacId, usdcSacId],
+          contractIds: [xlmSacId, usdcSacId, eurcSacId],
           topics: [
             [transferTopic, addrTopic, '**'],
             [transferTopic, '*', addrTopic, '**'],
@@ -222,7 +229,8 @@ async function fetchSacTransferEvents(
     const parsed: ActivityEvent[] = [];
     for (const ev of res.events ?? []) {
       const contractId = ev.contractId ? ev.contractId.toString() : '';
-      const asset: 'XLM' | 'USDC' = contractId === usdcSacId ? 'USDC' : 'XLM';
+      const asset: SupportedAsset =
+        contractId === usdcSacId ? 'USDC' : contractId === eurcSacId ? 'EURC' : 'XLM';
       const topics = ev.topic ?? [];
       if (topics.length < 3) continue;
 
@@ -281,6 +289,7 @@ export async function GET(req: Request) {
       const relayer = Keypair.fromSecret(RELAYER_SECRET_KEY);
       const xlmSacId = sacContractId('XLM');
       const usdcSacId = sacContractId('USDC');
+      const eurcSacId = sacContractId('EURC');
       let deployed = false;
       try {
         await server.getContractData(address, xdr.ScVal.scvLedgerKeyContractInstance());
@@ -291,14 +300,16 @@ export async function GET(req: Request) {
 
       let xlm = '0.00';
       let usdc = '0.00';
+      let eurc = '0.00';
       let events: ActivityEvent[] = [];
       if (deployed) {
         const src = await server.getAccount(relayer.publicKey());
         const seq = src.sequenceNumber();
-        [xlm, usdc, events] = await Promise.all([
+        [xlm, usdc, eurc, events] = await Promise.all([
           simulateSacBalance(server, relayer.publicKey(), seq, xlmSacId, address),
           simulateSacBalance(server, relayer.publicKey(), seq, usdcSacId, address),
-          fetchSacTransferEvents(server, address, xlmSacId, usdcSacId),
+          simulateSacBalance(server, relayer.publicKey(), seq, eurcSacId, address),
+          fetchSacTransferEvents(server, address, xlmSacId, usdcSacId, eurcSacId),
         ]);
       }
 
@@ -308,9 +319,11 @@ export async function GET(req: Request) {
         deployed,
         xlm,
         usdc,
+        eurc,
         events,
         xlmSacId,
         usdcSacId,
+        eurcSacId,
       });
     } catch (err) {
       return NextResponse.json(
@@ -329,6 +342,7 @@ export async function GET(req: Request) {
     factoryContractId: FACTORY_CONTRACT_ID || null,
     xlmSacId: sacContractId('XLM'),
     usdcSacId: sacContractId('USDC'),
+    eurcSacId: sacContractId('EURC'),
     relayerMode: OZ_RELAYER_URL
       ? 'openzeppelin-relayer'
       : RELAYER_SECRET_KEY
@@ -522,7 +536,8 @@ export async function POST(req: Request) {
     try {
       const from = body.from?.trim();
       const to = body.to?.trim();
-      const asset: SupportedAsset = body.asset === 'USDC' ? 'USDC' : 'XLM';
+      const asset: SupportedAsset =
+        body.asset === 'USDC' ? 'USDC' : body.asset === 'EURC' ? 'EURC' : 'XLM';
 
       if (!from || !from.startsWith('C')) {
         return NextResponse.json(

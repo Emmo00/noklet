@@ -20,7 +20,7 @@ export interface NokletTransferIntent {
   from: string;
   to: string;
   amount: string;
-  asset: 'XLM' | 'USDC';
+  asset: 'XLM' | 'USDC' | 'EURC';
 }
 
 export interface NokletSignTransactionParams {

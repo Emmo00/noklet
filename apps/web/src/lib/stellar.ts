@@ -9,6 +9,9 @@ export const FACTORY_CONTRACT_ID = process.env.NEXT_PUBLIC_FACTORY_CONTRACT_ID |
 export const TESTNET_USDC_ISSUER =
   process.env.NEXT_PUBLIC_USDC_ISSUER ||
   'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+export const TESTNET_EURC_ISSUER =
+  process.env.NEXT_PUBLIC_EURC_ISSUER ||
+  'GB3Q6QDZYTHWT7E5PVS3W7FUT5GVAFC5KSZFFLPU25GO7VTC3NM2ZTVO';
 
 export function explorerTxUrl(txHash: string): string {
   return `https://stellar.expert/explorer/testnet/tx/${encodeURIComponent(txHash)}`;
@@ -69,6 +72,7 @@ export function deriveDeterministicAddress(publicKeyBytes: Uint8Array): {
 export interface WalletBalances {
   xlm: string;
   usdc: string;
+  eurc: string;
   deployed: boolean;
   source: 'sac-rpc' | 'rpc-only' | 'unconfigured';
 }
@@ -90,6 +94,7 @@ export async function fetchWalletBalances(address: string): Promise<WalletBalanc
     return {
       xlm: '0.00',
       usdc: '0.00',
+      eurc: '0.00',
       deployed: false,
       source: 'unconfigured',
     };
@@ -105,6 +110,7 @@ export async function fetchWalletBalances(address: string): Promise<WalletBalanc
         return {
           xlm: data.xlm,
           usdc: data.usdc ?? '0.00',
+          eurc: data.eurc ?? '0.00',
           deployed: Boolean(data.deployed),
           source: 'sac-rpc',
         };
@@ -126,6 +132,7 @@ export async function fetchWalletBalances(address: string): Promise<WalletBalanc
   return {
     xlm: '0.00',
     usdc: '0.00',
+    eurc: '0.00',
     deployed,
     source: 'rpc-only',
   };
