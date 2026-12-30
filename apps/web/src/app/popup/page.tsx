@@ -38,10 +38,51 @@ interface IncomingRequest {
   };
 }
 
+function isSafeReturnUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === 'https:') return true;
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function encodeRedirectPayload(obj: unknown): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(obj));
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodeRedirectPayload<T>(b64u: string): T | null {
+  try {
+    const padded = b64u.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(b64u.length / 4) * 4, '=');
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return JSON.parse(new TextDecoder().decode(bytes)) as T;
+  } catch {
+    return null;
+  }
+}
+
 function PopupInner() {
   const searchParams = useSearchParams();
   const modeParam = searchParams.get('mode') === 'sign' ? 'sign' : 'connect';
   const requestIdParam = searchParams.get('requestId') ?? '';
+  const returnUrlParam = searchParams.get('returnUrl') ?? '';
+  const reqParam = searchParams.get('req') ?? '';
 
   const [request, setRequest] = useState<IncomingRequest | null>(null);
   const [openerOrigin, setOpenerOrigin] = useState<string>('');
@@ -49,6 +90,7 @@ function PopupInner() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const openerOriginRef = useRef<string>('');
+  const returnUrlRef = useRef<string>('');
 
   useEffect(() => {
     setHasSavedPasskey(Boolean(getSavedCredentialId()));
@@ -69,15 +111,37 @@ function PopupInner() {
     if (window.opener) {
       // Initial handshake carries no secrets; parent strictly checks event.origin === noklet origin.
       window.opener.postMessage({ type: 'NOKLET_READY' }, '*');
+    } else if (returnUrlParam && isSafeReturnUrl(returnUrlParam)) {
+      returnUrlRef.current = returnUrlParam;
+      const returnOrigin = new URL(returnUrlParam).origin;
+      openerOriginRef.current = returnOrigin;
+      setOpenerOrigin(returnOrigin);
+
+      if (reqParam) {
+        const decoded = decodeRedirectPayload<{
+          requestId?: string;
+          action?: 'connect' | 'sign';
+          payload?: IncomingRequest['payload'];
+        }>(reqParam);
+        if (decoded && (decoded.action === 'connect' || decoded.action === 'sign')) {
+          setRequest({
+            type: 'NOKLET_REQUEST',
+            requestId: decoded.requestId ?? requestIdParam,
+            action: decoded.action,
+            payload: decoded.payload ?? { appOrigin: returnOrigin },
+          });
+        }
+      }
     }
 
     return () => {
       window.removeEventListener('message', handleMessage);
     };
-  }, [requestIdParam]);
+  }, [requestIdParam, returnUrlParam, reqParam]);
 
   const sendResponse = (ok: boolean, data?: unknown, errorMessage?: string) => {
     const reqId = request?.requestId ?? requestIdParam;
+    const action = request?.action ?? modeParam;
     const targetOrigin = openerOriginRef.current || openerOrigin;
     if (window.opener && targetOrigin) {
       window.opener.postMessage(
@@ -90,7 +154,23 @@ function PopupInner() {
         },
         targetOrigin,
       );
+      window.close();
+      return;
     }
+
+    const redirectBase = returnUrlRef.current || (returnUrlParam && isSafeReturnUrl(returnUrlParam) ? returnUrlParam : '');
+    if (redirectBase) {
+      const cleanBase = redirectBase.split('#')[0];
+      const encoded = encodeRedirectPayload({
+        action,
+        ok,
+        data,
+        error: errorMessage,
+      });
+      window.location.assign(`${cleanBase}#noklet_response=${encoded}`);
+      return;
+    }
+
     window.close();
   };
 

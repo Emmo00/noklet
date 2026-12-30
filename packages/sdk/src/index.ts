@@ -51,9 +51,18 @@ export interface NokletClientOptions {
   timeoutMs?: number;
 }
 
+export interface NokletRedirectResult {
+  action: 'connect' | 'sign';
+  ok: boolean;
+  data?: NokletConnectResult | NokletSignTransactionResult;
+  error?: string;
+}
+
 export interface NokletClient {
   connect(): Promise<NokletConnectResult>;
   signTransaction(params: NokletSignTransactionParams): Promise<NokletSignTransactionResult>;
+  /** Reads and clears a `#noklet_response=...` payload returned from same-tab redirect fallback. */
+  consumeRedirectResult(): NokletRedirectResult | null;
 }
 
 type PopupAction = 'connect' | 'sign';
@@ -81,9 +90,30 @@ function randomRequestId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+function toBase64Url(str: string): string {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64Url(b64u: string): string {
+  const padded = b64u.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(b64u.length / 4) * 4, '=');
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+const REDIRECT_HASH_PREFIX = '#noklet_response=';
+
 function openCenteredPopup(url: string, name: string): Window | null {
-  const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - POPUP_WIDTH) / 2));
-  const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - POPUP_HEIGHT) / 2));
+  const left = Math.max(0, Math.round((window.screenX ?? 0) + ((window.outerWidth ?? 1024) - POPUP_WIDTH) / 2));
+  const top = Math.max(0, Math.round((window.screenY ?? 0) + ((window.outerHeight ?? 768) - POPUP_HEIGHT) / 2));
   const features = [
     `width=${POPUP_WIDTH}`,
     `height=${POPUP_HEIGHT}`,
@@ -97,7 +127,21 @@ function openCenteredPopup(url: string, name: string): Window | null {
     'scrollbars=yes',
   ].join(',');
 
-  return window.open(url, name, features);
+  try {
+    if (typeof window.open === 'function') {
+      return window.open(url, name, features);
+    }
+    if (typeof Window !== 'undefined' && typeof Window.prototype?.open === 'function') {
+      return Window.prototype.open.call(window, url, name, features);
+    }
+    if (typeof globalThis.open === 'function') {
+      return globalThis.open(url, name, features);
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
 }
 
 export class NokletError extends Error {
@@ -131,12 +175,18 @@ export function createNokletClient(options: NokletClientOptions = {}): NokletCli
     const popup = openCenteredPopup(popupHref, `noklet_${action}`);
 
     if (!popup) {
-      return Promise.reject(
-        new NokletError(
-          'Popup window was blocked by the browser. Allow popups for this site and try again.',
-          'POPUP_BLOCKED',
-        ),
-      );
+      // Seamless same-tab redirect fallback when popups are blocked or `window.open` is disabled.
+      const returnUrl = window.location.href.split('#')[0];
+      const encodedReq = toBase64Url(JSON.stringify({ requestId, action, payload }));
+      const redirectHref =
+        `${baseUrl}/popup?mode=${encodeURIComponent(action)}` +
+        `&requestId=${encodeURIComponent(requestId)}` +
+        `&returnUrl=${encodeURIComponent(returnUrl)}` +
+        `&req=${encodeURIComponent(encodedReq)}`;
+      window.location.assign(redirectHref);
+      return new Promise<T>(() => {
+        // Navigation is in progress; result arrives on return via `consumeRedirectResult()`.
+      });
     }
 
     return new Promise<T>((resolve, reject) => {
@@ -239,6 +289,33 @@ export function createNokletClient(options: NokletClientOptions = {}): NokletCli
         transfer: params.transfer ?? null,
         summary: params.summary,
       });
+    },
+
+    consumeRedirectResult(): NokletRedirectResult | null {
+      if (typeof window === 'undefined') return null;
+      const hash = window.location.hash;
+      if (!hash || !hash.startsWith(REDIRECT_HASH_PREFIX)) return null;
+
+      try {
+        const raw = hash.slice(REDIRECT_HASH_PREFIX.length);
+        const parsed = JSON.parse(fromBase64Url(raw)) as NokletRedirectResult;
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${window.location.search}`,
+        );
+        if (!parsed || (parsed.action !== 'connect' && parsed.action !== 'sign')) {
+          return null;
+        }
+        return parsed;
+      } catch {
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${window.location.search}`,
+        );
+        return null;
+      }
     },
   };
 }

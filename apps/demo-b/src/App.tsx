@@ -1,9 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   createNokletClient,
   type NokletConnectResult,
   type NokletSignTransactionResult,
 } from '@noklet/sdk';
+
+const SESSION_KEY = 'noklet.demoB.account';
 
 const NOKLET_POPUP_URL =
   import.meta.env.VITE_NOKLET_POPUP_URL || 'http://localhost:3000';
@@ -26,12 +28,43 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    try {
+      const saved = window.sessionStorage.getItem(SESSION_KEY);
+      if (saved) setAccount(JSON.parse(saved) as NokletConnectResult);
+    } catch {
+      // Ignore storage errors
+    }
+    const redirectRes = client.consumeRedirectResult();
+    if (!redirectRes) return;
+    if (!redirectRes.ok) {
+      setError(redirectRes.error || 'Request was rejected in noklet.');
+      return;
+    }
+    if (redirectRes.action === 'connect' && redirectRes.data) {
+      const connected = redirectRes.data as NokletConnectResult;
+      setAccount(connected);
+      try {
+        window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(connected));
+      } catch {
+        // Ignore storage errors
+      }
+    } else if (redirectRes.action === 'sign' && redirectRes.data) {
+      setReceipt(redirectRes.data as NokletSignTransactionResult);
+    }
+  }, [client]);
+
   const handleConnect = async () => {
     setBusy(true);
     setError(null);
     try {
       const result = await client.connect();
       setAccount(result);
+      try {
+        window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(result));
+      } catch {
+        // Ignore storage errors
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to connect noklet wallet.');
     } finally {
@@ -120,7 +153,18 @@ export default function App() {
                 <button className="btn-primary" onClick={handleVote} disabled={busy}>
                   {busy ? 'Waiting for signature…' : 'Sign & cast vote'}
                 </button>
-                <button className="btn-ghost" onClick={() => { setAccount(null); setReceipt(null); }}>
+                <button
+                  className="btn-ghost"
+                  onClick={() => {
+                    setAccount(null);
+                    setReceipt(null);
+                    try {
+                      window.sessionStorage.removeItem(SESSION_KEY);
+                    } catch {
+                      // Ignore storage errors
+                    }
+                  }}
+                >
                   Disconnect
                 </button>
               </div>
