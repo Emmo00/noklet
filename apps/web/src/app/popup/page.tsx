@@ -17,11 +17,14 @@ import { buildDemoAuthPayload, deriveDeterministicAddress, normalizePayloadHex }
 interface IncomingRequest {
   type: 'NOKLET_REQUEST';
   requestId: string;
-  action: 'connect' | 'sign';
+  action: 'connect' | 'sign' | 'challenge';
   payload: {
     appOrigin?: string;
     xdr?: string | null;
     payloadHex?: string | null;
+    domain?: string;
+    nonce?: string;
+    message?: string;
     transfer?: {
       from: string;
       to: string;
@@ -79,7 +82,9 @@ function decodeRedirectPayload<T>(b64u: string): T | null {
 
 function PopupInner() {
   const searchParams = useSearchParams();
-  const modeParam = searchParams.get('mode') === 'sign' ? 'sign' : 'connect';
+  const rawMode = searchParams.get('mode');
+  const modeParam: 'connect' | 'sign' | 'challenge' =
+    rawMode === 'sign' ? 'sign' : rawMode === 'challenge' ? 'challenge' : 'connect';
   const requestIdParam = searchParams.get('requestId') ?? '';
   const returnUrlParam = searchParams.get('returnUrl') ?? '';
   const reqParam = searchParams.get('req') ?? '';
@@ -120,10 +125,15 @@ function PopupInner() {
       if (reqParam) {
         const decoded = decodeRedirectPayload<{
           requestId?: string;
-          action?: 'connect' | 'sign';
+          action?: 'connect' | 'sign' | 'challenge';
           payload?: IncomingRequest['payload'];
         }>(reqParam);
-        if (decoded && (decoded.action === 'connect' || decoded.action === 'sign')) {
+        if (
+          decoded &&
+          (decoded.action === 'connect' ||
+            decoded.action === 'sign' ||
+            decoded.action === 'challenge')
+        ) {
           setRequest({
             type: 'NOKLET_REQUEST',
             requestId: decoded.requestId ?? requestIdParam,
@@ -350,6 +360,42 @@ function PopupInner() {
     }
   };
 
+  const handleApproveChallenge = async () => {
+    if (!request) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const payloadBytes = normalizePayloadHex(request.payload.payloadHex);
+      if (!payloadBytes) {
+        setError('Invalid 32-byte sign-in challenge payload.');
+        return;
+      }
+
+      const res = await authenticatePasskeyAndDeriveKey();
+      const { identity } = res;
+      try {
+        const derived = deriveDeterministicAddress(identity.publicKey);
+        const signature = signMlDsa65(payloadBytes, identity.secretKey);
+        sendResponse(true, {
+          address: derived.address,
+          publicKeyHex: identity.publicKeyHex,
+          fingerprint: identity.fingerprint,
+          signatureHex: bytesToHex(signature),
+          payloadHex: request.payload.payloadHex,
+          domain: request.payload.domain ?? openerOrigin,
+          nonce: request.payload.nonce ?? '',
+          message: request.payload.message ?? '',
+        });
+      } finally {
+        identity.wipe();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Challenge signing failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const activeMode = request?.action ?? modeParam;
   const displayOrigin = openerOrigin || request?.payload?.appOrigin || 'Waiting for app origin…';
 
@@ -433,6 +479,40 @@ function PopupInner() {
               )}
               <button onClick={handleReject} disabled={busy} className="w-full py-2 text-[13px] text-[var(--color-stone)] hover:text-[var(--color-aubergine-ink)]">
                 Cancel
+              </button>
+            </div>
+          </div>
+        ) : activeMode === 'challenge' ? (
+          <div className="mt-5 duna-card p-6">
+            <h1 className="duna-heading text-[24px] text-[var(--color-aubergine-ink)]">
+              Prove wallet ownership
+            </h1>
+            <p className="mt-2 text-[14px] leading-[1.55] text-[var(--color-graphite)]">
+              Sign this one-time challenge with ML-DSA-65 so the requesting app’s backend can
+              verify your <code className="font-mono text-[12px]">C…</code> address. No transaction
+              is submitted.
+            </p>
+
+            <pre className="mt-4 duna-panel p-4 font-mono text-[11.5px] leading-[1.55] text-[var(--color-aubergine-ink)] whitespace-pre-wrap break-all">
+              {request?.payload.message || 'Waiting for challenge message…'}
+            </pre>
+
+            {error && (
+              <div className="mt-4 duna-panel border border-[var(--color-charcoal)]/20 px-4 py-3 text-[13px] text-[var(--color-aubergine-ink)]">
+                {error}
+              </div>
+            )}
+
+            <div className="mt-6 flex gap-2.5">
+              <button onClick={handleReject} disabled={busy} className="duna-btn-ghost flex-1 py-3">
+                Reject
+              </button>
+              <button
+                onClick={handleApproveChallenge}
+                disabled={busy || !request}
+                className="duna-btn-primary flex-1 py-3"
+              >
+                {busy ? 'Signing…' : 'Sign challenge'}
               </button>
             </div>
           </div>

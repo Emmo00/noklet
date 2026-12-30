@@ -132,27 +132,20 @@ export async function fetchWalletBalances(address: string): Promise<WalletBalanc
 }
 
 /**
- * Fetches recent Testnet transactions for a given address (or factory when previewing).
+ * Fetches recent Testnet SAC transfer events for a `C...` smart account via
+ * our server-side Soroban RPC `getEvents` feed.
  */
 export async function fetchRecentActivity(address: string): Promise<WalletActivityItem[]> {
-  if (!address || !isFactoryConfigured()) return [];
+  if (!address || !address.startsWith('C') || !isFactoryConfigured()) return [];
 
   try {
-    const res = await fetch(
-      `${TESTNET_HORIZON_URL}/accounts/${encodeURIComponent(address)}/transactions?order=desc&limit=8`,
-      { cache: 'no-store' },
-    );
+    const res = await fetch(`/api/relay?address=${encodeURIComponent(address)}`, {
+      cache: 'no-store',
+    });
     if (!res.ok) return [];
     const data = await res.json();
-    const records: Array<{ id: string; hash: string; created_at: string; operation_count: number; successful: boolean }> =
-      data._embedded?.records ?? [];
-    return records.map((tx) => ({
-      id: tx.id,
-      txHash: tx.hash,
-      createdAt: tx.created_at,
-      type: tx.successful ? 'Confirmed' : 'Failed',
-      summary: `${tx.operation_count} operation${tx.operation_count === 1 ? '' : 's'}`,
-    }));
+    const events: WalletActivityItem[] = Array.isArray(data?.events) ? data.events : [];
+    return events;
   } catch {
     return [];
   }

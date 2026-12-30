@@ -166,6 +166,110 @@ async function simulateSacBalance(
   return stroopsToDecimal(BigInt(scValToNative(sim.result.retval)));
 }
 
+interface ActivityEvent {
+  id: string;
+  txHash: string;
+  ledger: number;
+  createdAt: string;
+  direction: 'Sent' | 'Received';
+  asset: 'XLM' | 'USDC';
+  amount: string;
+  counterparty: string;
+  type: string;
+  summary: string;
+}
+
+function parseTransferAmount(rawValue: unknown): string {
+  if (typeof rawValue === 'bigint' || typeof rawValue === 'number') {
+    return stroopsToDecimal(BigInt(rawValue));
+  }
+  if (rawValue && typeof rawValue === 'object' && 'amount' in rawValue) {
+    const inner = (rawValue as { amount: unknown }).amount;
+    if (typeof inner === 'bigint' || typeof inner === 'number') {
+      return stroopsToDecimal(BigInt(inner));
+    }
+  }
+  return '0.00';
+}
+
+async function fetchSacTransferEvents(
+  server: rpc.Server,
+  address: string,
+  xlmSacId: string,
+  usdcSacId: string,
+): Promise<ActivityEvent[]> {
+  try {
+    const latest = await server.getLatestLedger();
+    const startLedger = Math.max(1, latest.sequence - 10_000);
+    const transferTopic = xdr.ScVal.scvSymbol('transfer').toXDR('base64');
+    const addrTopic = new Address(address).toScVal().toXDR('base64');
+
+    const res = await server.getEvents({
+      startLedger,
+      limit: 50,
+      filters: [
+        {
+          type: 'contract',
+          contractIds: [xlmSacId, usdcSacId],
+          topics: [
+            [transferTopic, addrTopic, '**'],
+            [transferTopic, '*', addrTopic, '**'],
+          ],
+        },
+      ],
+    });
+
+    const parsed: ActivityEvent[] = [];
+    for (const ev of res.events ?? []) {
+      const contractId = ev.contractId ? ev.contractId.toString() : '';
+      const asset: 'XLM' | 'USDC' = contractId === usdcSacId ? 'USDC' : 'XLM';
+      const topics = ev.topic ?? [];
+      if (topics.length < 3) continue;
+
+      let fromAddr = '';
+      let toAddr = '';
+      try {
+        fromAddr = String(scValToNative(topics[1]));
+        toAddr = String(scValToNative(topics[2]));
+      } catch {
+        continue;
+      }
+
+      const direction: 'Sent' | 'Received' = fromAddr === address ? 'Sent' : 'Received';
+      const counterparty = direction === 'Sent' ? toAddr : fromAddr;
+      let amount = '0.00';
+      try {
+        amount = parseTransferAmount(scValToNative(ev.value));
+      } catch {
+        amount = '0.00';
+      }
+
+      const shortPeer =
+        counterparty.length > 14
+          ? `${counterparty.slice(0, 6)}…${counterparty.slice(-4)}`
+          : counterparty;
+
+      parsed.push({
+        id: ev.id,
+        txHash: ev.txHash,
+        ledger: ev.ledger,
+        createdAt: ev.ledgerClosedAt,
+        direction,
+        asset,
+        amount,
+        counterparty,
+        type: `${direction} ${amount} ${asset}`,
+        summary: `${direction === 'Sent' ? 'To' : 'From'} ${shortPeer} · ledger ${ev.ledger}`,
+      });
+    }
+
+    parsed.sort((a, b) => b.ledger - a.ledger);
+    return parsed.slice(0, 20);
+  } catch {
+    return [];
+  }
+}
+
 export async function GET(req: Request) {
   const missing = getMissingConfig();
   const { searchParams } = new URL(req.url);
@@ -175,6 +279,8 @@ export async function GET(req: Request) {
     try {
       const server = new rpc.Server(RPC_URL);
       const relayer = Keypair.fromSecret(RELAYER_SECRET_KEY);
+      const xlmSacId = sacContractId('XLM');
+      const usdcSacId = sacContractId('USDC');
       let deployed = false;
       try {
         await server.getContractData(address, xdr.ScVal.scvLedgerKeyContractInstance());
@@ -185,12 +291,14 @@ export async function GET(req: Request) {
 
       let xlm = '0.00';
       let usdc = '0.00';
+      let events: ActivityEvent[] = [];
       if (deployed) {
         const src = await server.getAccount(relayer.publicKey());
         const seq = src.sequenceNumber();
-        [xlm, usdc] = await Promise.all([
-          simulateSacBalance(server, relayer.publicKey(), seq, sacContractId('XLM'), address),
-          simulateSacBalance(server, relayer.publicKey(), seq, sacContractId('USDC'), address),
+        [xlm, usdc, events] = await Promise.all([
+          simulateSacBalance(server, relayer.publicKey(), seq, xlmSacId, address),
+          simulateSacBalance(server, relayer.publicKey(), seq, usdcSacId, address),
+          fetchSacTransferEvents(server, address, xlmSacId, usdcSacId),
         ]);
       }
 
@@ -200,8 +308,9 @@ export async function GET(req: Request) {
         deployed,
         xlm,
         usdc,
-        xlmSacId: sacContractId('XLM'),
-        usdcSacId: sacContractId('USDC'),
+        events,
+        xlmSacId,
+        usdcSacId,
       });
     } catch (err) {
       return NextResponse.json(

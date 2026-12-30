@@ -51,21 +51,41 @@ export interface NokletClientOptions {
   timeoutMs?: number;
 }
 
+export interface NokletSignChallengeParams {
+  domain: string;
+  nonce: string;
+  message: string;
+  /** 32-byte SHA-256 hex digest of `message` signed with ML-DSA-65. */
+  payloadHex: string;
+}
+
+export interface NokletSignChallengeResult {
+  address: string;
+  publicKeyHex: string;
+  fingerprint: string;
+  signatureHex: string;
+  payloadHex: string;
+  domain: string;
+  nonce: string;
+  message: string;
+}
+
 export interface NokletRedirectResult {
-  action: 'connect' | 'sign';
+  action: 'connect' | 'sign' | 'challenge';
   ok: boolean;
-  data?: NokletConnectResult | NokletSignTransactionResult;
+  data?: NokletConnectResult | NokletSignTransactionResult | NokletSignChallengeResult;
   error?: string;
 }
 
 export interface NokletClient {
   connect(): Promise<NokletConnectResult>;
   signTransaction(params: NokletSignTransactionParams): Promise<NokletSignTransactionResult>;
+  signChallenge(params: NokletSignChallengeParams): Promise<NokletSignChallengeResult>;
   /** Reads and clears a `#noklet_response=...` payload returned from same-tab redirect fallback. */
   consumeRedirectResult(): NokletRedirectResult | null;
 }
 
-type PopupAction = 'connect' | 'sign';
+type PopupAction = 'connect' | 'sign' | 'challenge';
 
 interface PopupReadyMessage {
   type: 'NOKLET_READY';
@@ -291,6 +311,24 @@ export function createNokletClient(options: NokletClientOptions = {}): NokletCli
       });
     },
 
+    signChallenge(params: NokletSignChallengeParams) {
+      if (!params.domain || !params.nonce || !params.message || !params.payloadHex) {
+        return Promise.reject(
+          new NokletError(
+            'signChallenge requires domain, nonce, message, and payloadHex.',
+            'INVALID_PARAMS',
+          ),
+        );
+      }
+      return runPopupRequest<NokletSignChallengeResult>('challenge', {
+        appOrigin: typeof window !== 'undefined' ? window.location.origin : '',
+        domain: params.domain,
+        nonce: params.nonce,
+        message: params.message,
+        payloadHex: params.payloadHex,
+      });
+    },
+
     consumeRedirectResult(): NokletRedirectResult | null {
       if (typeof window === 'undefined') return null;
       const hash = window.location.hash;
@@ -304,7 +342,12 @@ export function createNokletClient(options: NokletClientOptions = {}): NokletCli
           '',
           `${window.location.pathname}${window.location.search}`,
         );
-        if (!parsed || (parsed.action !== 'connect' && parsed.action !== 'sign')) {
+        if (
+          !parsed ||
+          (parsed.action !== 'connect' &&
+            parsed.action !== 'sign' &&
+            parsed.action !== 'challenge')
+        ) {
           return null;
         }
         return parsed;
