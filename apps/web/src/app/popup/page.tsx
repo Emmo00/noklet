@@ -559,40 +559,41 @@ function PopupInner() {
   const displayOrigin = openerOrigin || request?.payload?.appOrigin || 'Waiting for app origin…';
 
   return (
-    <div className="min-h-screen bg-[var(--color-linen)] p-5 flex flex-col justify-between">
-      <div>
-        <div className="flex items-center justify-between pb-5 border-b border-black/[0.06]">
+    <div className="min-h-[100dvh] bg-[var(--color-linen)] px-4 py-4 sm:px-6 sm:py-6 flex flex-col items-center justify-between">
+      <div className="w-full max-w-[440px] flex-1 flex flex-col justify-between">
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-black/[0.06]">
           <div className="flex items-center gap-2 text-[var(--color-aubergine-ink)]">
             <BrandMark size={16} />
             <span className="text-[15px] font-medium tracking-[-0.02em]">noklet</span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
             {encryptedReady && (
-              <span className="rounded-full bg-[var(--color-espresso)] px-2.5 py-1 text-[10px] text-white">
+              <span className="rounded-full bg-[var(--color-espresso)] px-2.5 py-1 text-[10px] leading-none text-white whitespace-nowrap">
                 E2E encrypted
               </span>
             )}
-            <span className="rounded-full bg-[var(--color-bone)] px-3 py-1 text-[11px] text-[var(--color-graphite)]">
+            <span className="rounded-full bg-[var(--color-bone)] px-3 py-1 text-[11px] leading-none text-[var(--color-graphite)] whitespace-nowrap">
               Stellar Testnet
             </span>
           </div>
         </div>
 
         {/* Requesting origin banner */}
-        <div className="mt-5 duna-panel px-4 py-3 flex items-center gap-2.5 text-[13px]">
+        <div className="mt-4 sm:mt-5 duna-panel px-3.5 py-2.5 sm:px-4 sm:py-3 flex items-center gap-2.5 text-[13px] min-w-0">
           <LineIcon name="globe" size={16} />
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <p className="text-[11px] uppercase tracking-[0.05em] text-[var(--color-stone)]">
               Requesting origin
             </p>
-            <p className="font-mono text-[13px] text-[var(--color-aubergine-ink)] truncate">
+            <p className="font-mono text-[12px] sm:text-[13px] text-[var(--color-aubergine-ink)] break-all sm:truncate">
               {displayOrigin}
             </p>
           </div>
         </div>
 
         {!request ? (
-          <div className="mt-5 duna-card p-6 text-center">
+          <div className="mt-4 sm:mt-5 duna-card p-4 sm:p-6 text-center">
             <p className="text-[14px] text-[var(--color-graphite)]">
               {error ? error : 'Preparing encrypted request…'}
             </p>
@@ -603,8 +604,8 @@ function PopupInner() {
             )}
           </div>
         ) : activeMode === 'connect' ? (
-          <div className="mt-5 duna-card p-6">
-            <h1 className="duna-heading text-[26px] text-[var(--color-aubergine-ink)]">
+          <div className="mt-4 sm:mt-5 duna-card p-4 sm:p-6">
+            <h1 className="duna-heading text-[22px] sm:text-[26px] text-[var(--color-aubergine-ink)]">
               Sign in with noklet
             </h1>
             <p className="mt-2 text-[14px] leading-[1.55] text-[var(--color-graphite)]">
@@ -613,12 +614,12 @@ function PopupInner() {
             </p>
 
             {error && (
-              <div className="mt-4 duna-panel border border-[var(--color-charcoal)]/20 px-4 py-3 text-[13px] text-[var(--color-aubergine-ink)]">
+              <div className="mt-4 duna-panel border border-[var(--color-charcoal)]/20 px-4 py-3 text-[13px] text-[var(--color-aubergine-ink)] break-words">
                 {error}
               </div>
             )}
 
-            <div className="mt-6 space-y-2.5">
+            <div className="mt-5 sm:mt-6 space-y-2.5">
               {hasSavedPasskey ? (
                 <>
                   <button
@@ -664,8 +665,8 @@ function PopupInner() {
             </div>
           </div>
         ) : activeMode === 'challenge' ? (
-          <div className="mt-5 duna-card p-6">
-            <h1 className="duna-heading text-[24px] text-[var(--color-aubergine-ink)]">
+          <div className="mt-4 sm:mt-5 duna-card p-4 sm:p-6">
+            <h1 className="duna-heading text-[22px] sm:text-[24px] text-[var(--color-aubergine-ink)]">
               Prove wallet ownership
             </h1>
             <p className="mt-2 text-[14px] leading-[1.55] text-[var(--color-graphite)]">
@@ -674,32 +675,32 @@ function PopupInner() {
               is submitted.
             </p>
 
-            <pre className="mt-4 duna-panel p-4 font-mono text-[11.5px] leading-[1.55] text-[var(--color-aubergine-ink)] whitespace-pre-wrap break-all">
+            <pre className="mt-4 max-h-[38dvh] overflow-y-auto duna-panel p-3.5 sm:p-4 font-mono text-[11px] sm:text-[11.5px] leading-[1.55] text-[var(--color-aubergine-ink)] whitespace-pre-wrap break-all">
               {request.payload.message || 'Waiting for challenge message…'}
             </pre>
 
             {error && (
-              <div className="mt-4 duna-panel border border-[var(--color-charcoal)]/20 px-4 py-3 text-[13px] text-[var(--color-aubergine-ink)]">
+              <div className="mt-4 duna-panel border border-[var(--color-charcoal)]/20 px-4 py-3 text-[13px] text-[var(--color-aubergine-ink)] break-words">
                 {error}
               </div>
             )}
 
-            <div className="mt-6 flex gap-2.5">
-              <button onClick={handleReject} disabled={busy} className="duna-btn-ghost flex-1 py-3">
+            <div className="mt-5 sm:mt-6 flex flex-col-reverse gap-2.5 sm:flex-row">
+              <button onClick={handleReject} disabled={busy} className="duna-btn-ghost w-full sm:flex-1 py-3">
                 Reject
               </button>
               <button
                 onClick={handleApproveChallenge}
                 disabled={busy}
-                className="duna-btn-primary flex-1 py-3"
+                className="duna-btn-primary w-full sm:flex-1 py-3"
               >
                 {busy ? 'Signing…' : 'Sign challenge'}
               </button>
             </div>
           </div>
         ) : (
-          <div className="mt-5 duna-card p-6">
-            <h1 className="duna-heading text-[24px] text-[var(--color-aubergine-ink)]">
+          <div className="mt-4 sm:mt-5 duna-card p-4 sm:p-6">
+            <h1 className="duna-heading text-[22px] sm:text-[24px] text-[var(--color-aubergine-ink)]">
               {request.payload.summary?.title || 'Confirm authorization'}
             </h1>
             <p className="mt-2 text-[14px] leading-[1.55] text-[var(--color-graphite)]">
@@ -708,9 +709,9 @@ function PopupInner() {
             </p>
 
             {(request.payload.summary?.amount || request.payload.summary?.recipient) && (
-              <dl className="mt-5 duna-panel p-4 space-y-2 text-[13px]">
+              <dl className="mt-4 sm:mt-5 duna-panel p-3.5 sm:p-4 space-y-2 text-[13px]">
                 {request.payload.summary.amount && (
-                  <div className="flex justify-between gap-3">
+                  <div className="flex flex-wrap justify-between gap-2">
                     <dt className="text-[var(--color-stone)]">Amount</dt>
                     <dd className="font-medium text-[var(--color-aubergine-ink)]">
                       {request.payload.summary.amount} {request.payload.summary.asset ?? ''}
@@ -718,14 +719,14 @@ function PopupInner() {
                   </div>
                 )}
                 {request.payload.summary.recipient && (
-                  <div className="flex justify-between gap-3">
-                    <dt className="text-[var(--color-stone)]">Recipient</dt>
-                    <dd className="font-mono text-[12px] text-[var(--color-aubergine-ink)] break-all text-right">
+                  <div className="flex flex-col sm:flex-row sm:justify-between gap-1 sm:gap-3">
+                    <dt className="text-[var(--color-stone)] shrink-0">Recipient</dt>
+                    <dd className="font-mono text-[12px] text-[var(--color-aubergine-ink)] break-all sm:text-right">
                       {request.payload.summary.recipient}
                     </dd>
                   </div>
                 )}
-                <div className="flex justify-between gap-3 border-t border-black/[0.06] pt-2">
+                <div className="flex flex-wrap justify-between gap-2 border-t border-black/[0.06] pt-2">
                   <dt className="text-[var(--color-stone)]">Algorithm</dt>
                   <dd className="font-mono text-[12px] text-[var(--color-aubergine-ink)]">
                     ML-DSA-65 (3,309 B sig)
@@ -735,19 +736,19 @@ function PopupInner() {
             )}
 
             {error && (
-              <div className="mt-4 duna-panel border border-[var(--color-charcoal)]/20 px-4 py-3 text-[13px] text-[var(--color-aubergine-ink)]">
+              <div className="mt-4 duna-panel border border-[var(--color-charcoal)]/20 px-4 py-3 text-[13px] text-[var(--color-aubergine-ink)] break-words">
                 {error}
               </div>
             )}
 
-            <div className="mt-6 flex gap-2.5">
-              <button onClick={handleReject} disabled={busy} className="duna-btn-ghost flex-1 py-3">
+            <div className="mt-5 sm:mt-6 flex flex-col-reverse gap-2.5 sm:flex-row">
+              <button onClick={handleReject} disabled={busy} className="duna-btn-ghost w-full sm:flex-1 py-3">
                 Reject
               </button>
               <button
                 onClick={handleApproveSign}
                 disabled={busy}
-                className="duna-btn-primary flex-1 py-3"
+                className="duna-btn-primary w-full sm:flex-1 py-3"
               >
                 {busy ? 'Signing…' : 'Approve & sign'}
               </button>
@@ -762,9 +763,10 @@ function PopupInner() {
         )}
       </div>
 
-      <p className="mt-6 text-center text-[11px] text-[var(--color-stone)]">
+      <p className="mt-5 sm:mt-6 text-center text-[11px] leading-[1.45] text-[var(--color-stone)]">
         Passkey-unlocked, ML-DSA-65 transaction authorization · keys never leave noklet.me
       </p>
+      </div>
     </div>
   );
 }
@@ -773,7 +775,7 @@ export default function PopupPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-[var(--color-linen)] text-[14px] text-[var(--color-stone)]">
+        <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--color-linen)] text-[14px] text-[var(--color-stone)]">
           Loading noklet…
         </div>
       }
