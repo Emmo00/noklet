@@ -24,8 +24,8 @@ Passkey (WebAuthn PRF, fixed salt = "noklet/ml-dsa-65/v1")
 | `contracts/noklet-factory` | Deterministic `deploy_v2` factory (`salt = sha256(pubkey)`) so any device with the synced passkey resolves the exact same `C...` address with zero database lookup |
 | `packages/sdk` | `@noklet/sdk` — `connect()` and `signTransaction()` over a strict origin-checked popup `postMessage` bridge |
 | `apps/web` | `noklet.me` — landing & portfolio (`/`), real-device PRF diagnostic (`/prf-test`), isolated approval popup (`/popup`), and Testnet fee-sponsoring relayer (`/api/relay`) |
-| `apps/demo-a` | Demo App A (**Tip Jar**, port `3001`) integrating `@noklet/sdk` |
-| `apps/demo-b` | Demo App B (**Community Poll**, port `3002`) proving the same wallet connects across independent origins |
+| `apps/demo-a` | Demo App A (**Tip Jar**, port `3001`) integrating `@noklet/sdk` — [live](https://noklet-demo-a.vercel.app/) |
+| `apps/demo-b` | Demo App B (**Community Poll**, port `3002`) proving the same wallet connects across independent origins — [live](https://noklet-demo-b.vercel.app/) |
 
 ---
 
