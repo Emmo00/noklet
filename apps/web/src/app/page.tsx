@@ -43,6 +43,9 @@ export default function HomePage() {
             <a href="#security" className="hover:text-[var(--color-aubergine-ink)] transition-colors">
               Security limits
             </a>
+            <Link href="/docs" className="hover:text-[var(--color-aubergine-ink)] transition-colors">
+              Docs
+            </Link>
             <Link href="/prf-test" className="hover:text-[var(--color-aubergine-ink)] transition-colors">
               PRF diagnostic
             </Link>

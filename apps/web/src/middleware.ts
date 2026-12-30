@@ -18,6 +18,7 @@ export function middleware(req: NextRequest) {
     pathname.startsWith('/_next/') ||
     pathname === '/popup' ||
     pathname === '/prf-test' ||
+    pathname === '/docs' ||
     pathname === '/icon.svg' ||
     pathname === '/favicon.ico' ||
     /\.[a-zA-Z0-9]+$/.test(pathname)

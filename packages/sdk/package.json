@@ -2,7 +2,32 @@
   "name": "@noklet/sdk",
   "version": "0.1.0",
   "description": "Developer SDK for noklet — passkey-unlocked, quantum-resistant (ML-DSA-65) Stellar smart account wallet",
+  "license": "MIT",
   "type": "module",
+  "sideEffects": false,
+  "homepage": "https://noklet.me/docs",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Emmo00/noklet.git",
+    "directory": "packages/sdk"
+  },
+  "bugs": {
+    "url": "https://github.com/Emmo00/noklet/issues"
+  },
+  "keywords": [
+    "stellar",
+    "soroban",
+    "passkey",
+    "webauthn",
+    "prf",
+    "ml-dsa",
+    "post-quantum",
+    "wallet",
+    "sdk"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -13,11 +38,13 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepublishOnly": "npm run build"
   },
   "devDependencies": {
     "typescript": "^5.8.3"
