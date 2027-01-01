@@ -55,8 +55,8 @@ const SECURITY = [
     body: 'Wallet signing happens in the noklet popup, away from your app.',
   },
   {
-    title: 'Know the limits',
-    body: 'Your passkey controls access to your wallet. Losing it can mean losing access. Wallet recovery is not ready yet.',
+    title: 'Sign in with Face ID or PIN',
+    body: 'Users unlock their wallet with the biometrics or device PIN they already use every day — no passwords or extensions to install.',
   },
 ];
 
@@ -95,29 +95,19 @@ export default function HomePage() {
       <section className="noklet-hero-wash w-full">
         <div className="mx-auto max-w-[1200px] px-6 pt-20 pb-20 md:pt-28 md:pb-24">
           <div className="mx-auto max-w-[780px] text-center">
-            <div className="mb-7 inline-flex items-center gap-2 rounded-full bg-[var(--color-espresso)] px-3.5 py-1.5 text-[12px] text-white">
-              <span>Wallets for Stellar apps</span>
-              <span className="opacity-50">/</span>
-              <span>Live on testnet</span>
-            </div>
-
             <h1 className="duna-display text-[48px] text-[var(--color-aubergine-ink)] sm:text-[64px] md:text-[72px]">
               One wallet for every app you build.
             </h1>
 
             <p className="mx-auto mt-6 max-w-[580px] text-[18px] leading-[1.55] text-[var(--color-graphite)]">
-              Give your users a simple way to create a wallet, sign in, and approve payments. They
-              use one passkey and keep the same Stellar wallet across apps.
-            </p>
-            <p className="mx-auto mt-3 max-w-[580px] text-[16px] leading-[1.55] text-[var(--color-warm-ash)]">
-              No seed words. No wallet setup for every app.
+              Give your users a simple way to create a wallet, sign in, and approve payments.
             </p>
 
             <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
               <Link href="/docs" className="duna-btn-hero">
                 Read the docs
               </Link>
-              <a href="#demo" className="duna-btn-ghost px-6 py-4 text-[15px]">
+              <a href="#demo" className="duna-btn-hero-ghost">
                 Try the demo
               </a>
             </div>
@@ -243,7 +233,7 @@ export default function HomePage() {
             <Link href="/docs" className="duna-btn-hero">
               Read the docs
             </Link>
-            <a href={APP_URL} className="duna-btn-ghost px-6 py-4 text-[15px]">
+            <a href={APP_URL} className="duna-btn-hero-ghost">
               Try noklet
             </a>
           </div>
@@ -256,7 +246,7 @@ export default function HomePage() {
             <BrandMark size={14} />
             <span className="font-medium">noklet</span>
           </div>
-          <p>Live on Stellar testnet · Mainnet is not available yet</p>
+          <p>Live on Stellar testnet</p>
         </div>
       </footer>
     </div>

@@ -32,6 +32,31 @@ const TESTNET_EURC_ISSUER =
 
 const STROOPS_PER_UNIT = BigInt(10_000_000);
 const DEFAULT_FUND_XLM = '10';
+const MAX_FUND_STROOPS = BigInt(100_000_000); // hard 10 XLM cap per request
+const MAX_RECIPIENT_BALANCE_XLM = 25; // on-chain cap (survives serverless cold starts)
+const FUND_IP_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+const FUND_IP_MAX_REQUESTS = 3;
+const FUND_ADDRESS_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes
+const FUND_GLOBAL_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+const FUND_GLOBAL_MAX_REQUESTS = 20;
+
+const fundIpHits = new Map<string, number[]>();
+const fundAddressHits = new Map<string, number[]>();
+let fundGlobalHits: number[] = [];
+
+function getClientIp(req: Request): string {
+  const forwarded = req.headers.get('x-forwarded-for');
+  if (forwarded) return forwarded.split(',')[0].trim();
+  return req.headers.get('x-real-ip')?.trim() || 'unknown';
+}
+
+function pruneHits(timestamps: number[], windowMs: number, now: number): number[] {
+  return timestamps.filter((ts) => now - ts < windowMs);
+}
+
+function retryAfterSeconds(oldestTs: number, windowMs: number, now: number): number {
+  return Math.max(1, Math.ceil((oldestTs + windowMs - now) / 1000));
+}
 
 type SupportedAsset = 'XLM' | 'USDC' | 'EURC';
 
@@ -474,8 +499,70 @@ export async function POST(req: Request) {
       }
 
       const amountStroops = decimalToStroops(body.amount ?? DEFAULT_FUND_XLM);
-      const xlmSac = new Contract(sacContractId('XLM'));
+      if (amountStroops > MAX_FUND_STROOPS) {
+        return NextResponse.json(
+          { ok: false, error: 'Maximum funding request is 10 Testnet XLM.' },
+          { status: 400 },
+        );
+      }
+
+      // Best-effort sliding-window rate limits (per IP, per recipient, and global).
+      const now = Date.now();
+      const clientIp = getClientIp(req);
+
+      fundGlobalHits = pruneHits(fundGlobalHits, FUND_GLOBAL_WINDOW_MS, now);
+      if (fundGlobalHits.length >= FUND_GLOBAL_MAX_REQUESTS) {
+        const retryAfter = retryAfterSeconds(fundGlobalHits[0], FUND_GLOBAL_WINDOW_MS, now);
+        return NextResponse.json(
+          { ok: false, error: 'Testnet faucet hourly limit reached. Please try again later.' },
+          { status: 429, headers: { 'Retry-After': String(retryAfter) } },
+        );
+      }
+
+      const ipHits = pruneHits(fundIpHits.get(clientIp) ?? [], FUND_IP_WINDOW_MS, now);
+      if (ipHits.length >= FUND_IP_MAX_REQUESTS) {
+        const retryAfter = retryAfterSeconds(ipHits[0], FUND_IP_WINDOW_MS, now);
+        return NextResponse.json(
+          { ok: false, error: 'Too many funding requests from this IP. Try again in an hour.' },
+          { status: 429, headers: { 'Retry-After': String(retryAfter) } },
+        );
+      }
+
+      const addrHits = pruneHits(fundAddressHits.get(toAddress) ?? [], FUND_ADDRESS_COOLDOWN_MS, now);
+      if (addrHits.length >= 1) {
+        const retryAfter = retryAfterSeconds(addrHits[0], FUND_ADDRESS_COOLDOWN_MS, now);
+        return NextResponse.json(
+          { ok: false, error: 'This address was recently funded. Wait 10 minutes before requesting again.' },
+          { status: 429, headers: { 'Retry-After': String(retryAfter) } },
+        );
+      }
+
+      const xlmSacId = sacContractId('XLM');
+      const xlmSac = new Contract(xlmSacId);
       const sourceAccount = await server.getAccount(relayer.publicKey());
+
+      // On-chain balance cap (holds even across serverless cold starts).
+      const currentXlm = await simulateSacBalance(
+        server,
+        relayer.publicKey(),
+        sourceAccount.sequenceNumber(),
+        xlmSacId,
+        toAddress,
+      );
+      if (Number.parseFloat(currentXlm) >= MAX_RECIPIENT_BALANCE_XLM) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: `This testnet account already has ${currentXlm} XLM (cap is ${MAX_RECIPIENT_BALANCE_XLM} XLM).`,
+          },
+          { status: 429 },
+        );
+      }
+
+      // Record hit before sending to prevent concurrent bursts bypassing caps.
+      fundGlobalHits.push(now);
+      fundIpHits.set(clientIp, [...ipHits, now]);
+      fundAddressHits.set(toAddress, [...addrHits, now]);
 
       const tx = new TransactionBuilder(sourceAccount, {
         fee: BASE_FEE,

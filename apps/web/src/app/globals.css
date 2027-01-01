@@ -84,6 +84,10 @@ body {
 }
 
 .duna-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
   background-color: var(--color-espresso);
   color: #ffffff;
   border-radius: 999px;
@@ -110,6 +114,10 @@ body {
 }
 
 .duna-btn-hero {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
   background-color: var(--color-espresso);
   color: #ffffff;
   border-radius: 60px;
@@ -130,7 +138,42 @@ body {
   transform: scale(0.985);
 }
 
+.duna-btn-hero-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  background-color: transparent;
+  color: var(--color-aubergine-ink);
+  border: 1px solid var(--color-stone);
+  border-radius: 60px;
+  padding: 17px 31px;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, transform 120ms ease;
+}
+
+.duna-btn-hero-ghost:hover:not(:disabled) {
+  border-color: var(--color-espresso);
+  background-color: rgba(22, 15, 12, 0.03);
+}
+
+.duna-btn-hero-ghost:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.duna-btn-hero-ghost:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .duna-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
   background-color: transparent;
   color: var(--color-aubergine-ink);
   border: 1px solid var(--color-stone);
