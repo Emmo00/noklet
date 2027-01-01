@@ -337,9 +337,6 @@ export default function WalletAppPage() {
             <Link href="/docs" className="hidden text-[14px] text-[var(--color-charcoal)] hover:text-[var(--color-aubergine-ink)] sm:inline">
               Docs
             </Link>
-            <Link href="/prf-test" className="hidden text-[14px] text-[var(--color-charcoal)] hover:text-[var(--color-aubergine-ink)] sm:inline">
-              PRF diagnostic
-            </Link>
             <a href={homeUrl} className="duna-btn-ghost">
               Home
             </a>

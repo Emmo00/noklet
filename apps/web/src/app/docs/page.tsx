@@ -143,13 +143,11 @@ export default function DocsPage() {
             Developer Quickstart · Stellar Testnet
           </p>
           <h1 className="mt-2 duna-heading-lg text-[40px] text-[var(--color-aubergine-ink)] md:text-[52px]">
-            Add Sign in with noklet in minutes.
+            Add noklet to your app.
           </h1>
           <p className="mt-4 text-[17px] leading-[1.6] text-[var(--color-graphite)]">
-            Zero-dependency browser SDK using an isolated, end-to-end encrypted popup
-            (<code className="font-mono text-[14px]">ECDH P-256 + AES-256-GCM</code>) to unlock a
-            deterministic <code className="font-mono text-[14px]">ML-DSA-65</code> Stellar smart
-            account.
+            Give your users one wallet across apps. They approve actions with a passkey in a
+            secure noklet popup, and your app never sees a secret key.
           </p>
         </div>
 
@@ -169,7 +167,7 @@ export default function DocsPage() {
           <section id="connect" className="duna-card p-6 sm:p-8 space-y-5">
             <div>
               <h2 className="duna-subheading text-[22px] text-[var(--color-aubergine-ink)]">
-                2. Connect a wallet
+                2. Get a wallet
               </h2>
               <p className="mt-1.5 text-[15px] text-[var(--color-graphite)]">
                 Returns only the public <code className="font-mono text-[13px]">C…</code> smart
@@ -182,7 +180,7 @@ export default function DocsPage() {
           <section id="transfer" className="duna-card p-6 sm:p-8 space-y-5">
             <div>
               <h2 className="duna-subheading text-[22px] text-[var(--color-aubergine-ink)]">
-                3. Authorize a sponsored transfer
+                3. Send a payment
               </h2>
               <p className="mt-1.5 text-[15px] text-[var(--color-graphite)]">
                 Supports native <code className="font-mono text-[13px]">XLM</code>, Circle Testnet{' '}
@@ -198,7 +196,7 @@ export default function DocsPage() {
           <section id="challenge" className="duna-card p-6 sm:p-8 space-y-5">
             <div>
               <h2 className="duna-subheading text-[22px] text-[var(--color-aubergine-ink)]">
-                4. Verify ownership on your backend
+                4. Check who owns the wallet
               </h2>
               <p className="mt-1.5 text-[15px] text-[var(--color-graphite)]">
                 Use the lazy async loader pattern so the popup opens synchronously inside the user’s
@@ -210,7 +208,7 @@ export default function DocsPage() {
 
           <section id="popup-checklist" className="duna-card p-6 sm:p-8 space-y-4">
             <h2 className="duna-subheading text-[22px] text-[var(--color-aubergine-ink)]">
-              5. Popup &amp; COOP requirements
+              5. Set up the popup
             </h2>
             <ul className="space-y-2.5 text-[15px] leading-[1.55] text-[var(--color-graphite)]">
               <li>
@@ -235,7 +233,7 @@ export default function DocsPage() {
 
           <section id="contracts" className="duna-card p-6 sm:p-8 space-y-4">
             <h2 className="duna-subheading text-[22px] text-[var(--color-aubergine-ink)]">
-              Verified Stellar Testnet Contracts
+              Live Stellar testnet contracts
             </h2>
             <p className="text-[14px] text-[var(--color-graphite)]">
               Pinned to Rust <code className="font-mono text-[13px]">1.96.0</code> (
