@@ -77,12 +77,25 @@ export interface WalletBalances {
   source: 'sac-rpc' | 'rpc-only' | 'unconfigured';
 }
 
+export function isValidStellarAddress(addr: string): boolean {
+  const trimmed = addr.trim();
+  return StrKey.isValidEd25519PublicKey(trimmed) || StrKey.isValidContract(trimmed);
+}
+
 export interface WalletActivityItem {
   id: string;
   txHash: string;
   createdAt: string;
   type: string;
   summary: string;
+  direction?: 'Sent' | 'Received';
+  asset?: 'XLM' | 'USDC' | 'EURC';
+  amount?: string;
+  counterparty?: string;
+  from?: string;
+  to?: string;
+  ledger?: number;
+  status?: 'Confirmed' | 'Pending' | 'Failed';
 }
 
 /**

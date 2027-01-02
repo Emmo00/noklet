@@ -206,6 +206,9 @@ interface ActivityEvent {
   asset: SupportedAsset;
   amount: string;
   counterparty: string;
+  from: string;
+  to: string;
+  status: 'Confirmed';
   type: string;
   summary: string;
 }
@@ -291,6 +294,9 @@ async function fetchSacTransferEvents(
         asset,
         amount,
         counterparty,
+        from: fromAddr,
+        to: toAddr,
+        status: 'Confirmed',
         type: `${direction} ${amount} ${asset}`,
         summary: `${direction === 'Sent' ? 'To' : 'From'} ${shortPeer} · ledger ${ev.ledger}`,
       });
