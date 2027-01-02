@@ -8,7 +8,7 @@ const nextConfig: NextConfig = {
         source: '/popup',
         headers: [
           // Keep popup usable via window.opener while hardening framing.
-          { key: 'Cross-Origin-Opener-Policy', value: 'same-origin-allow-popups' },
+          { key: 'Cross-Origin-Opener-Policy', value: 'unsafe-none' },
           { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'Referrer-Policy', value: 'origin' },
         ],

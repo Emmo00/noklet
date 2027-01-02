@@ -168,50 +168,26 @@ function fromBase64Url(b64u: string): string {
   return new TextDecoder().decode(bytes);
 }
 
-function resolveWindowOpen(): ((url?: string | URL, target?: string, features?: string) => Window | null) | null {
-  if (typeof window === 'undefined') return null;
-  if (typeof window.open === 'function') {
-    return window.open.bind(window);
-  }
-  if (typeof Window !== 'undefined' && typeof Window.prototype?.open === 'function') {
-    return Window.prototype.open.bind(window);
-  }
-  if (typeof globalThis.open === 'function') {
-    return globalThis.open.bind(globalThis);
-  }
-  return null;
-}
-
-function openCenteredPopupWith(
-  openFn: (url?: string | URL, target?: string, features?: string) => Window | null,
-  url: string,
-  name: string,
-): Window | null {
-  const left = Math.max(
-    0,
-    Math.round((window.screenX ?? 0) + ((window.outerWidth ?? 1024) - POPUP_WIDTH) / 2),
-  );
-  const top = Math.max(
-    0,
-    Math.round((window.screenY ?? 0) + ((window.outerHeight ?? 768) - POPUP_HEIGHT) / 2),
-  );
-  const features = [
-    `width=${POPUP_WIDTH}`,
-    `height=${POPUP_HEIGHT}`,
-    `left=${left}`,
-    `top=${top}`,
-    'menubar=no',
-    'toolbar=no',
-    'location=yes',
-    'status=no',
-    'resizable=yes',
-    'scrollbars=yes',
-  ].join(',');
+function tryOpenPopup(url: string): { win: Window | null; threw: boolean } {
+  const popupId = `noklet_${randomId().slice(0, 12)}`;
+  const left = Math.round(((window.innerWidth || 1024) - POPUP_WIDTH) / 2 + (window.screenX || 0));
+  const top = Math.round(((window.innerHeight || 768) - POPUP_HEIGHT) / 2 + (window.screenY || 0));
+  const features = `width=${POPUP_WIDTH}, height=${POPUP_HEIGHT}, left=${left}, top=${top}`;
 
   try {
-    return openFn(url, name, features);
-  } catch {
-    return null;
+    const win = window.open(url, popupId, features);
+    if (!win || win.closed) {
+      return { win: null, threw: false };
+    }
+    try {
+      win.focus();
+    } catch {
+      // Ignore focus errors
+    }
+    return { win, threw: false };
+  } catch (err) {
+    console.warn('[noklet] window.open failed, falling back to redirect:', err);
+    return { win: null, threw: true };
   }
 }
 
@@ -460,29 +436,35 @@ export function createNokletClient(options: NokletClientOptions = {}): NokletCli
       return Promise.resolve('popup');
     }
 
-    const openFn = resolveWindowOpen();
-    if (!openFn) {
-      // Only fall back to redirect when window.open itself is removed/disabled.
+    if (typeof window.open !== 'function') {
       return Promise.resolve('redirect');
     }
 
     const popupUrl = buildPopupUrl();
-    const popupName = `noklet_wallet_${randomId().slice(0, 8)}`;
-    const opened = openCenteredPopupWith(openFn, popupUrl, popupName);
+    const attempt = tryOpenPopup(popupUrl);
 
-    if (opened) {
-      attachWindowWatchers(opened);
+    if (attempt.win) {
+      attachWindowWatchers(attempt.win);
       return Promise.resolve('popup');
     }
 
-    // Pattern 1: popup blocked — present an in-page Continue button for a fresh user gesture.
+    if (attempt.threw) {
+      return Promise.resolve('redirect');
+    }
+
+    // Pattern 1: popup blocked — present an in-page Continue button for a fresh user gesture,
+    // and fall back to same-tab redirect if it is still blocked.
     return new Promise<'popup' | 'redirect'>((resolve, reject) => {
       closeRetryDialog = showPopupRetryDialog({
-        onRetry: () => openCenteredPopupWith(openFn, popupUrl, popupName),
+        onRetry: () => tryOpenPopup(popupUrl).win,
         onOpened: (win) => {
           closeRetryDialog = null;
           attachWindowWatchers(win);
           resolve('popup');
+        },
+        onFallbackToRedirect: () => {
+          closeRetryDialog = null;
+          resolve('redirect');
         },
         onCancel: () => {
           closeRetryDialog = null;

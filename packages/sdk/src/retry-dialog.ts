@@ -4,6 +4,8 @@ export interface RetryDialogOptions {
   onCancel: () => void;
   /** Called when retry succeeds and returns an open popup window. */
   onOpened: (popup: Window) => void;
+  /** Called when retry still cannot open a popup so the SDK falls back to same-tab redirect. */
+  onFallbackToRedirect: () => void;
 }
 
 const DIALOG_ID = 'noklet-popup-retry-dialog';
@@ -119,12 +121,11 @@ export function showPopupRetryDialog(options: RetryDialogOptions): () => void {
   continueBtn.addEventListener('click', () => {
     // Runs synchronously inside the user's fresh click gesture!
     const popup = options.onRetry();
+    destroy();
     if (popup) {
-      destroy();
       options.onOpened(popup);
     } else {
-      body.textContent =
-        'The popup is still blocked. Allow popups for this site in your browser settings, then click Continue again.';
+      options.onFallbackToRedirect();
     }
   });
 
