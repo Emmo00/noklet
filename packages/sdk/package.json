@@ -1,6 +1,6 @@
 {
   "name": "@noklet/sdk",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Developer SDK for noklet — passkey-unlocked, quantum-resistant (ML-DSA-65) Stellar smart account wallet",
   "license": "MIT",
   "type": "module",
